@@ -162,11 +162,12 @@ module {
       ret;
     };
 
-    /// Returns a user's last know (= tracked) deposit
-    /// Null means the principal is locked, hence no value is available.
-    public func trackedDeposit(p : Principal) : ?Nat = switch (data.getOpt(p)) {
-      case null null;
-      case (?entry) ?entry.deposit();
+    /// Returns a user's last known (= tracked) deposit.
+    /// Null means the principal is locked (a notification or consolidation is underway),
+    /// hence no value is available.
+    public func trackedDeposit(p : Principal) : ?Nat {
+      let entry = data.get(p);
+      if (entry.locked()) null else ?entry.deposit();
     };
 
     let allowanceManager = AllowanceManager.AllowanceManager(
