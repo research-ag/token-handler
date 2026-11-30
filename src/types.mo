@@ -61,6 +61,14 @@ module {
       credited : Nat;
       fee : Nat;
     };
+    /// The ledger fee changed while a successful consolidation was underway.
+    /// `reserved` is the fee that was reserved for the deposit at the time the transfer completed,
+    /// `paid` is the fee that the transfer actually paid.
+    /// The difference `reserved - paid` is released from the outstanding fees to the handler pool.
+    #consolidationFeeAdjusted : {
+      reserved : Nat;
+      paid : Nat;
+    };
   };
 
   public type FeeManager = {

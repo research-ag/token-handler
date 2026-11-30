@@ -147,6 +147,7 @@ module {
   func consolidate(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
+    data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
     entry : Entry.Entry<Principal>,
     ctx : Types.TokenHandlerContext,
@@ -168,7 +169,15 @@ module {
       case (#ok _) {
         self.totalConsolidated += consolidated;
         entry.setDeposit(0);
-        feeManager.subtractFee(fee);
+        // If the ledger fee changed while the transfer was underway then the fee reserved
+        // for this deposit has already been changed to the new value.
+        // The transfer itself paid the old fee. The difference goes to the handler pool.
+        let reserved = feeManager.ledgerFee(icrc84);
+        feeManager.subtractFee(reserved);
+        if (reserved != fee) {
+          data.changeHandlerPool(reserved : Int - fee);
+          ctx.log(entry.key(), #consolidationFeeAdjusted({ reserved; paid = fee }));
+        };
         ctx.log(entry.key(), #consolidated({ deducted = deposit; credited = consolidated; fee }));
       };
       case (#err _) {};
@@ -194,7 +203,7 @@ module {
     for (_ in Nat.range(0, n)) {
       let ?entry = data.getMaxEligibleDeposit(feeManager.ledgerFee(icrc84)) else return;
 
-      let result = await* consolidate(self, icrc84, feeManager, entry, ctx);
+      let result = await* consolidate(self, icrc84, data, feeManager, entry, ctx);
 
       switch (result) {
         case (#err(#CallIcrc1LedgerError)) return;
