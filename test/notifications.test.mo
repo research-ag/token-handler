@@ -229,3 +229,26 @@ do {
 
   assert not handler.isFrozen();
 };
+
+// Deposit balance decreases between two notifications.
+// This must not happen, the handler freezes. The user must not remain locked.
+do {
+  let mock_ledger = MockLedger.MockLedger(DEBUG, "decreased deposit");
+  let (handler, journal, state) = Util.createHandler(mock_ledger, false);
+
+  ignore mock_ledger.balance_.stage_unlocked(?20);
+  assert (await* handler.notify(user1)) == ?(20, 20);
+  assert journal.hasEvents([
+    #newDeposit { creditInc = 20; depositInc = 20; ledgerFee = 0; surcharge = 0 },
+  ]);
+
+  ignore mock_ledger.balance_.stage_unlocked(?10);
+  assert (await* handler.notify(user1)) == null;
+  assert handler.isFrozen();
+  assert journal.hasEvents([
+    #error("latestDeposit < prevDeposit on notify"),
+  ]);
+  assert state() == (20, 0, 1); // tracked deposit unchanged
+  assert handler.userCredit(user1) == 20;
+  assert handler.state().users.locked == 0;
+};

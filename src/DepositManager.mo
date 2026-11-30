@@ -93,7 +93,11 @@ module {
       };
 
       let prevDeposit = entry.deposit();
-      if (latestDeposit < prevDeposit) trap("latestDeposit < prevDeposit on notify");
+      if (latestDeposit < prevDeposit) {
+        // `trap` freezes the handler but does not abort execution
+        trap("latestDeposit < prevDeposit on notify");
+        return null;
+      };
       if (latestDeposit == prevDeposit) return ?(0, 0);
       entry.setDeposit(latestDeposit);
 
@@ -135,6 +139,7 @@ module {
     /// - the lock cannot be obtained
     /// - the ledger could not be called
     /// - notifications are paused entirely
+    /// - the deposit balance decreased (the handler is frozen in this case)
     /// This function never throws.
     public func notify(p : Principal) : async* ?(Nat, Nat) {
       if (paused) return null;
