@@ -90,3 +90,29 @@ do {
 
   assert not handler.isFrozen();
 };
+
+// The ledger reports a changed fee while drawing from the allowance.
+// The returned expected_fee must be the allowance fee (ledger fee + surcharge), not the bare ledger fee.
+do {
+  let mock_ledger = MockLedger.MockLedger(DEBUG, "allowance bad fee");
+  let (handler, journal, state) = Util.createHandler(mock_ledger, false);
+
+  ignore mock_ledger.fee_.stage_unlocked(?3);
+  ignore await* handler.fetchFee();
+  handler.setSurcharge(2);
+  assert journal.hasEvents([
+    #feeUpdated({ new = 3; old = 0; delta = 0 }),
+    #surchargeUpdated({ new = 2; old = 0 }),
+  ]);
+
+  ignore mock_ledger.transfer_from_.stage_unlocked(? #Err(#BadFee { expected_fee = 4 }));
+  assert (await* handler.depositFromAllowance(user1, user1_account, 10, ?5)) == #err(#BadFee { expected_fee = 6 });
+  assert handler.fee(#allowance) == 6;
+  assert handler.userCredit(user1) == 0;
+  assert state() == (0, 0, 0);
+  assert journal.hasEvents([
+    #feeUpdated({ new = 4; old = 3; delta = 0 }),
+  ]);
+
+  assert not handler.isFrozen();
+};
