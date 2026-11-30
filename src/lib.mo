@@ -150,12 +150,14 @@ module {
   public func state(self : TokenHandler) : State {
     let d = self.depositManager.state(self.data);
     let w = self.withdrawalManager.state();
+    let a = self.allowanceManager.state();
     {
       balance = {
         deposited = d.funds.deposited;
         underway = d.funds.underway;
         queued = d.funds.queued;
-        consolidated = d.totalConsolidated - w.totalWithdrawn;
+        // funds in the main account: consolidated deposits plus funds drawn from allowances, minus withdrawals
+        consolidated = d.totalConsolidated + a.totalCredited - w.totalWithdrawn;
         usableDeposit = self.data.usableDeposit();
       };
       flow = {
