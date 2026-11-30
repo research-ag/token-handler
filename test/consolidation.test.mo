@@ -313,3 +313,75 @@ do {
 
   assert not handler.isFrozen();
 };
+
+// Ledger fee changes while a successful consolidation is underway.
+// The transfer was made with the old fee, but the fee reserved for the deposit
+// has already been adjusted to the new fee. The difference goes back to the handler pool.
+do {
+  let ledger = MockLedger.MockLedger(DEBUG, "fee change during consolidation");
+  let (handler, journal, state) = Util.createHandler(ledger, false);
+
+  ignore ledger.fee_.stage_unlocked(?5);
+  ignore await* handler.fetchFee();
+  assert journal.hasEvents([
+    #feeUpdated({ new = 5; old = 0; delta = 0 }),
+  ]);
+
+  // scenario 1: fee decreases
+  ignore ledger.balance_.stage_unlocked(?20);
+  assert (await* handler.notify(user1)) == ?(20, 15);
+  assert journal.hasEvents([
+    #newDeposit { creditInc = 15; depositInc = 20; ledgerFee = 5; surcharge = 0 },
+  ]);
+  do {
+    let i = ledger.transfer_.stage(? #Ok 42);
+    let f = async { await* handler.trigger(1) };
+    await* ledger.transfer_.wait(i, #called);
+    ignore ledger.fee_.stage_unlocked(?3);
+    ignore await* handler.fetchFee();
+    assert journal.hasEvents([
+      #feeUpdated({ new = 3; old = 5; delta = -2 }),
+    ]);
+    assert handler.handlerCredit() == 2;
+    ledger.transfer_.release(i);
+    await f;
+  };
+  assert state() == (0, 15, 0);
+  assert handler.state().feeManager.outstandingFees == 0;
+  assert handler.handlerCredit() == 0;
+  assert handler.state().users.locked == 0;
+  assert journal.hasEvents([
+    #consolidationFeeAdjusted({ reserved = 3; paid = 5 }),
+    #consolidated({ credited = 15; deducted = 20; fee = 5 }),
+  ]);
+
+  // scenario 2: fee increases
+  ignore ledger.balance_.stage_unlocked(?20);
+  assert (await* handler.notify(user1)) == ?(20, 17);
+  assert journal.hasEvents([
+    #newDeposit { creditInc = 17; depositInc = 20; ledgerFee = 3; surcharge = 0 },
+  ]);
+  do {
+    let i = ledger.transfer_.stage(? #Ok 42);
+    let f = async { await* handler.trigger(1) };
+    await* ledger.transfer_.wait(i, #called);
+    ignore ledger.fee_.stage_unlocked(?4);
+    ignore await* handler.fetchFee();
+    assert journal.hasEvents([
+      #feeUpdated({ new = 4; old = 3; delta = 1 }),
+    ]);
+    assert handler.handlerCredit() == -1;
+    ledger.transfer_.release(i);
+    await f;
+  };
+  assert state() == (0, 32, 0);
+  assert handler.state().feeManager.outstandingFees == 0;
+  assert handler.handlerCredit() == 0;
+  assert handler.state().users.locked == 0;
+  assert journal.hasEvents([
+    #consolidationFeeAdjusted({ reserved = 4; paid = 3 }),
+    #consolidated({ credited = 17; deducted = 20; fee = 3 }),
+  ]);
+
+  assert not handler.isFrozen();
+};

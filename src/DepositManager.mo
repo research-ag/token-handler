@@ -45,6 +45,14 @@ module {
       credited : Nat;
       fee : Nat;
     };
+    /// The ledger fee changed while a successful consolidation was underway.
+    /// `reserved` is the fee that was reserved for the deposit at the time the transfer completed,
+    /// `paid` is the fee that the transfer actually paid.
+    /// The difference `reserved - paid` is released from the outstanding fees to the handler pool.
+    #consolidationFeeAdjusted : {
+      reserved : Nat;
+      paid : Nat;
+    };
   };
 
   public type TransferResponse = R.Result<Nat, ConsolidationError>;
@@ -172,7 +180,15 @@ module {
         case (#ok _) {
           totalConsolidated += consolidated;
           entry.setDeposit(0);
-          feeManager.subtractFee(fee);
+          // If the ledger fee changed while the transfer was underway then the fee reserved
+          // for this deposit has already been changed to the new value.
+          // The transfer itself paid the old fee. The difference goes to the handler pool.
+          let reserved = feeManager.ledgerFee();
+          feeManager.subtractFee(reserved);
+          if (reserved != fee) {
+            data.changeHandlerPool(reserved - fee);
+            log(entry.key(), #consolidationFeeAdjusted({ reserved; paid = fee }));
+          };
           log(entry.key(), #consolidated({ deducted = deposit; credited = consolidated; fee }));
         };
         case (#err _) {};
