@@ -85,7 +85,7 @@ Depending on the operation, fees are calculated as follows:
 | Operation | Fee value |
 | --- | --- |
 | Deposit via direct transfer | surcharge + ledger_fee |
-| Deposit via an allowance | surcharge |
+| Deposit via an allowance | surcharge + ledger_fee |
 | Withdrawal from credit | surcharge + ledger_fee |
 | Withdrawal from pool | ledger_fee |
 
@@ -103,7 +103,7 @@ There are two steps required when a user makes a deposit with the direct transfe
 
 After the user has made a transfer to the deposit account and notified the service, consolidation is scheduled. Consolidation is the process by which deposits are processed, that is, deposit funds are transferred from deposit accounts to the main account.
 
-🔗 [Structure vizualisation](https://github.com/research-ag/token-handler/assets/154005444/9e3c81db-2671-44ab-ba10-9c37febdaed9)
+🔗 [Structure visualization](https://github.com/research-ag/token-handler/assets/154005444/9e3c81db-2671-44ab-ba10-9c37febdaed9)
 
 🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/6c165fda-ac79-440d-8460-7dfdd114f15f)
 
@@ -113,20 +113,20 @@ Diagram representing the structural specifics of the deposit via an allowance
 
 An alternative way to make deposits is via an allowance which is possible thanks to the standard ICRC-2. The standard extension specifies a way for an account owner to delegate token transfers to a third party on the owner's behalf.
 
-There are two steps required when a user makes a deposit with the direct transfer method:
+There are two steps required when a user makes a deposit with the allowance method:
 
 1. Approve an allowance to the service.
 2. Call the deposit method with the desired amount.
 
 Unlike deposit via direct transfer, deposit via an allowance allows to deposit in 1 step since there is no intermediate step with a deposit account. Accordingly, there is no consolidation and we only have one transfer within the deposit process. Allowances are simpler to process for the service, so overall transaction fees are lower.
 
-But allowances due not always work, for example if:
+But allowances do not always work, for example if:
 
 - the ICRC-1 ledger does not support ICRC-2
 - the user's wallet does not support ICRC-2 (currently most wallets)
 - the user wants to make a deposit directly from an exchange
 
-🔗 [Structure vizualisation](https://github.com/research-ag/token-handler/assets/154005444/34ab07eb-6594-4cd5-82c0-e14b9d41bebe)
+🔗 [Structure visualization](https://github.com/research-ag/token-handler/assets/154005444/34ab07eb-6594-4cd5-82c0-e14b9d41bebe)
 
 🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/584600ec-b35d-464d-b731-4d6b0825ec52)
 
@@ -160,10 +160,25 @@ Dependency graph:
 flowchart TD
   A[icrc84-helper] --> B[icrc1-agent]
   B --> C[icrc1-api]
-  D[CreditManager] --> E[IntMap]
-  F[AccountManager] --> G[DepositRegistry] --> H[NatMapWithLock]
-  F --> D
-  F --> A
+  L[lib] --> D[DepositManager]
+  L --> W[WithdrawalManager]
+  L --> AM[AllowanceManager]
+  L --> CM[CreditManager]
+  L --> FM[FeeManager]
+  L --> DA[Data]
+  L --> A
+  D --> A
+  W --> A
+  AM --> A
+  D --> FM
+  W --> FM
+  W --> CM
+  AM --> FM
+  D --> DA
+  W --> DA
+  AM --> DA
+  CM --> DA
+  FM --> DA
 ```
 
 ## Copyright
