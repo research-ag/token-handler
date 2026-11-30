@@ -45,6 +45,14 @@ module {
       credited : Nat;
       fee : Nat;
     };
+    /// The ledger fee changed while a successful consolidation was underway.
+    /// `reserved` is the fee that was reserved for the deposit at the time the transfer completed,
+    /// `paid` is the fee that the transfer actually paid.
+    /// The difference `reserved - paid` is released from the outstanding fees to the handler pool.
+    #consolidationFeeAdjusted : {
+      reserved : Nat;
+      paid : Nat;
+    };
   };
 
   public type TransferResponse = R.Result<Nat, ConsolidationError>;
@@ -93,7 +101,11 @@ module {
       };
 
       let prevDeposit = entry.deposit();
-      if (latestDeposit < prevDeposit) trap("latestDeposit < prevDeposit on notify");
+      if (latestDeposit < prevDeposit) {
+        // `trap` freezes the handler but does not abort execution
+        trap("latestDeposit < prevDeposit on notify");
+        return null;
+      };
       if (latestDeposit == prevDeposit) return ?(0, 0);
       entry.setDeposit(latestDeposit);
 
@@ -135,6 +147,7 @@ module {
     /// - the lock cannot be obtained
     /// - the ledger could not be called
     /// - notifications are paused entirely
+    /// - the deposit balance decreased (the handler is frozen in this case)
     /// This function never throws.
     public func notify(p : Principal) : async* ?(Nat, Nat) {
       if (paused) return null;
@@ -167,7 +180,15 @@ module {
         case (#ok _) {
           totalConsolidated += consolidated;
           entry.setDeposit(0);
-          feeManager.subtractFee(fee);
+          // If the ledger fee changed while the transfer was underway then the fee reserved
+          // for this deposit has already been changed to the new value.
+          // The transfer itself paid the old fee. The difference goes to the handler pool.
+          let reserved = feeManager.ledgerFee();
+          feeManager.subtractFee(reserved);
+          if (reserved != fee) {
+            data.changeHandlerPool(reserved - fee);
+            log(entry.key(), #consolidationFeeAdjusted({ reserved; paid = fee }));
+          };
           log(entry.key(), #consolidated({ deducted = deposit; credited = consolidated; fee }));
         };
         case (#err _) {};

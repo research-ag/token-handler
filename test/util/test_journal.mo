@@ -41,6 +41,16 @@ module {
           creditSum += value;
         };
         case (
+          #consolidationFeeAdjusted {
+            reserved;
+            paid;
+          }
+        ) {
+          handlerPool += reserved - paid;
+          assert fees + paid - reserved >= 0;
+          fees := Int.abs(fees + paid - reserved);
+        };
+        case (
           #consolidated {
             deducted;
             credited;

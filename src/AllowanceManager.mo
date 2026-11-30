@@ -72,6 +72,8 @@ module {
 
       switch (res) {
         case (#ok txid) #ok(creditAmount, txid);
+        // the ledger reports its own fee, translate it to the allowance fee
+        case (#err(#BadFee _)) #err(#BadFee { expected_fee = feeManager.fee() });
         case (#err err) #err(err);
       };
     };

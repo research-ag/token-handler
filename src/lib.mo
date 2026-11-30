@@ -154,7 +154,7 @@ module {
     public func fee(_ : { #deposit; #allowance; #withdrawal }) : Nat = feeManager.fee();
 
     /// Fetches and updates the fee from the ICRC1 ledger.
-    /// Returns the new fee, or `null` if fetching is already in progress.
+    /// Returns the new fee, or `null` if fetching is already in progress or the ledger call failed.
     public func fetchFee() : async* ?Nat {
       if isFrozen_ Debug.trap("The token handler is frozen");
       let ret = await* ledger.loadFee();
@@ -162,11 +162,12 @@ module {
       ret;
     };
 
-    /// Returns a user's last know (= tracked) deposit
-    /// Null means the principal is locked, hence no value is available.
-    public func trackedDeposit(p : Principal) : ?Nat = switch (data.getOpt(p)) {
-      case null null;
-      case (?entry) ?entry.deposit();
+    /// Returns a user's last known (= tracked) deposit.
+    /// Null means the principal is locked (a notification or consolidation is underway),
+    /// hence no value is available.
+    public func trackedDeposit(p : Principal) : ?Nat {
+      let entry = data.get(p);
+      if (entry.locked()) null else ?entry.deposit();
     };
 
     let allowanceManager = AllowanceManager.AllowanceManager(
@@ -188,12 +189,14 @@ module {
     public func state() : State {
       let d = depositManager.state();
       let w = withdrawalManager.state();
+      let a = allowanceManager.state();
       {
         balance = {
           deposited = d.funds.deposited;
           underway = d.funds.underway;
           queued = d.funds.queued;
-          consolidated = d.totalConsolidated - w.totalWithdrawn;
+          // funds in the main account: consolidated deposits plus funds drawn from allowances, minus withdrawals
+          consolidated = d.totalConsolidated + a.totalCredited - w.totalWithdrawn;
           usableDeposit = data.usableDeposit();
         };
         flow = {
@@ -218,13 +221,14 @@ module {
     /// Gets the current credit amount associated with a specific principal.
     public func userCredit(p : Principal) : Nat = data.get(p).credit();
 
-    /// Gets the current credit amount in the pool.
+    /// Gets the current credit amount in the handler pool (collected surcharges minus fee corrections).
     public func handlerCredit() : Int = data.handlerPoolBalance();
 
+    /// Gets the current credit amount in the pool (credit debited from users, withdrawable with `withdrawFromPool`).
     public func poolCredit() : Nat = creditManager.poolBalance();
 
-    /// Adds amount to P’s credit.
-    /// With checking the availability of sufficient funds.
+    /// Moves amount from the pool to P’s credit.
+    /// Returns `false` if the pool balance is insufficient.
     ///
     /// Example:
     /// ```motoko
@@ -244,8 +248,8 @@ module {
       ret;
     };
 
-    /// Deducts amount from P’s credit.
-    /// With checking the availability of sufficient funds in the pool.
+    /// Moves amount from P’s credit to the pool.
+    /// Returns `false` if P’s credit is insufficient.
     ///
     /// Example:
     /// ```motoko
@@ -297,11 +301,11 @@ module {
     /// let userPrincipal = ...; // The principal of the user making the deposit
     /// let userAccount = { owner = userPrincipal; subaccount = ?subaccountBlob };
     /// let amount: Nat = 100_000; // Amount to deposit
-    /// let allowanceFee : Nat = ... // Current allowance fee
+    /// let allowanceFee : ?Nat = ... // Expected allowance fee, or null to skip the check
     ///
     /// let response = await* handler.depositFromAllowance(userPrincipal, userAccount, amount, allowanceFee);
     /// switch (response) {
-    ///   case (#ok credit_inc) {
+    ///   case (#ok (creditInc, transactionIndex)) {
     ///     // Handle successful deposit
     ///   };
     ///   case (#err err) {
@@ -342,9 +346,9 @@ module {
     /// ```motoko
     /// let recipientAccount = { owner = recipientPrincipal; subaccount = ?subaccountBlob };
     /// let amount: Nat = 100_000; // Amount to withdraw
-    /// let withdrawalFee : Nat = ... // Current withdrawal fee
+    /// let withdrawalFee : ?Nat = ... // Expected withdrawal fee (= ledger fee), or null to skip the check
     ///
-    /// let response = await* tokenHandler.withdrawFromCredit(recipientAccount, amount, withdrawalFee);
+    /// let response = await* tokenHandler.withdrawFromPool(recipientAccount, amount, withdrawalFee);
     /// switch(response) {
     ///   case (#ok (transactionIndex, withdrawnAmount)) {
     ///     // Handle successful withdrawal
@@ -376,7 +380,7 @@ module {
     /// let userPrincipal = ...; // The principal of the user transferring tokens
     /// let recipientAccount = { owner = recipientPrincipal; subaccount = ?subaccountBlob };
     /// let amount: Nat = 100_000; // Amount to withdraw
-    /// let withdrawalFee : Nat = ... // Current withdrawal fee
+    /// let withdrawalFee : ?Nat = ... // Expected withdrawal fee, or null to skip the check
     ///
     /// let response = await* tokenHandler.withdrawFromCredit(userPrincipal, recipientAccount, amount, withdrawalFee);
     /// switch(response) {
