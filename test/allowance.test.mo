@@ -64,3 +64,29 @@ do {
 
   assert not handler.isFrozen();
 };
+
+// Withdraw credit that was deposited via allowance (no consolidation involved).
+// state() must not trap: funds drawn from allowances count towards the main account balance.
+do {
+  let mock_ledger = MockLedger.MockLedger(DEBUG, "allowance withdrawal");
+  let (handler, journal, state) = Util.createHandler(mock_ledger, false);
+
+  ignore mock_ledger.transfer_from_.stage_unlocked(? #Ok 42);
+  assert (await* handler.depositFromAllowance(user1, user1_account, 10, null)) == #ok(10, 42);
+  assert state() == (0, 10, 0);
+  assert journal.hasEvents([
+    #allowanceDrawn { amount = 10; credited = 10; surcharge = 0 },
+  ]);
+
+  ignore mock_ledger.transfer_.stage_unlocked(? #Ok 43);
+  assert (await* handler.withdrawFromCredit(user1, user2_account, 10, null)) == #ok(43, 10);
+  assert handler.userCredit(user1) == 0;
+  assert state() == (0, 0, 0);
+  assert handler.state().flow == { consolidated = 0; withdrawn = 10 };
+  assert journal.hasEvents([
+    #locked(10),
+    #withdraw({ to = user2_account; amount = 10; withdrawn = 10; surcharge = 0 }),
+  ]);
+
+  assert not handler.isFrozen();
+};

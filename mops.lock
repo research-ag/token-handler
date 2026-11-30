@@ -1,0 +1,141 @@
+{
+  "version": 3,
+  "mopsTomlDepsHash": "3be5ca2308a3398b36cf9bd944f109814fe674d9e1d5c44b2ff6e63be10d5a07",
+  "deps": {
+    "async-test": "0.0.1",
+    "base": "0.14.9",
+    "icrc-84": "0.1.0",
+    "test": "2.1.1",
+    "vector": "0.4.1"
+  },
+  "graph": {
+    "async-test@0.0.1": {
+      "base": "0.14.4"
+    },
+    "base@0.13.0": {},
+    "base@0.14.4": {},
+    "base@0.14.5": {},
+    "base@0.14.8": {},
+    "base@0.14.9": {},
+    "icrc-84@0.1.0": {
+      "base": "0.14.8"
+    },
+    "test@2.1.1": {
+      "base": "0.14.5"
+    },
+    "vector@0.4.1": {
+      "base": "0.13.0"
+    }
+  },
+  "hashes": {
+    "async-test@0.0.1": {
+      "async-test@0.0.1/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "async-test@0.0.1/NOTICE": "9c6131e4ce81090c9cd5380658d62bbb7c0192831f611154ad4c5667f90d5ccb",
+      "async-test@0.0.1/README.md": "e5f89de2f9810be5c84a4236e75030ffda91762aa8cf52bdb23a68b73d2bb293",
+      "async-test@0.0.1/mops.toml": "e278815a47a4c9cc74774c6d36ebffcb3ee21460518f9ce2d113f8e6b76c85fa",
+      "async-test@0.0.1/src/lib.mo": "a83622918255a9c50424742ca2d6775d077f6d6d8fdb4ec6e681c80adc31293d"
+    },
+    "base@0.14.9": {
+      "base@0.14.9/LICENSE": "166bd8e8cf7790087d1fd18a9fa4d060cc0d0b3e5ab30689aa5f3a59a93386bf",
+      "base@0.14.9/NOTICE": "3960a8d25fa5fc909325817b08b36c1146970930ca15b6352f8ea6db803cab47",
+      "base@0.14.9/README.md": "f45244a47229456939321014b550e3360b4f8c4d0fd60aa60bbba7e9eacbc8de",
+      "base@0.14.9/mops.toml": "ef683701e561e41a4f307e3d30b8d78db6990132e49d3a128e4d789c2662fba4",
+      "base@0.14.9/src/Array.mo": "b8b182ec7522daf79160a00e34a7ea558369c32c2b67a6ed339fa2e56ce60835",
+      "base@0.14.9/src/AssocList.mo": "07a92db12c36ba96baf3fb45ac76662407ca5d6cee7aedb01fa8ed6d9ee98cf4",
+      "base@0.14.9/src/Blob.mo": "9d4b10667080778bca66cb534f1e0a1477e5247a970170f4ba19e7c58cc4939d",
+      "base@0.14.9/src/Bool.mo": "65faf01dc6e3609ed2f729b813811506951adcce71c081fc6edcdbae4c8b1169",
+      "base@0.14.9/src/Buffer.mo": "7ad75dec25ea37e964c536d6bb86ed90cc48047feedb57c9ded359bea49045f7",
+      "base@0.14.9/src/CertifiedData.mo": "51a205989529f6b4fe788f78be0de2da1cb96f6532aac8accccbf4421cce3d06",
+      "base@0.14.9/src/Char.mo": "dc34cfe3482b92134e5604629377b4236367f2f31d8a82b81084ca5cadf31c2e",
+      "base@0.14.9/src/Debug.mo": "b1c97f53827eb8f5476c663fba8d4ec54a69980c15f7b9c74335d9bf8be0a973",
+      "base@0.14.9/src/Deque.mo": "39da68fb8f19fb497aa3db769ffe2cb740cab54e6d82264052de505edac9b17b",
+      "base@0.14.9/src/Error.mo": "a5045ea30d25ac7d731a18ddae6a60fd28790971881dfe6e8560f212d95df614",
+      "base@0.14.9/src/ExperimentalCycles.mo": "fd11de67a95517979c18f850d3b7da370858f508b54e8d2d3b081dd7240355c6",
+      "base@0.14.9/src/ExperimentalInternetComputer.mo": "00ffec3506f3bd66a3ed72e70d2c98e24c0d98be2750d35b8109e00d3aee453d",
+      "base@0.14.9/src/ExperimentalStableMemory.mo": "70330ae4d113e15d1d211c8ea229bc0a6fc6c014f5fece58aea0de90c82e4fff",
+      "base@0.14.9/src/Float.mo": "36d61a5e1ca108ae28a168d507c6d99b7e5fc11be600f687ea6bcd7fe3db84fe",
+      "base@0.14.9/src/Func.mo": "bea8bcb92707a255814e0a7d79c238e490860c38001438612948704027f05bec",
+      "base@0.14.9/src/Hash.mo": "99d7add2ed6e82cf482593ac85edd231d507ef542608cd42fec1cc6d764906e9",
+      "base@0.14.9/src/HashMap.mo": "639c3377687ef59c22ac8df7ef5b26cf6c9689a356ea1ac9fbe215819db59adf",
+      "base@0.14.9/src/Heap.mo": "517b746ca16d80b9b7cf3fc6c2883854d4cb240bd494a888fb65ac02441f769b",
+      "base@0.14.9/src/Int.mo": "3dc2fe075ca553d92cb8178f3216a591233376ffb591d42a8f08bd86c7b5cea6",
+      "base@0.14.9/src/Int16.mo": "586617af6cef687bd05cd29cd0c785b366ad5ad2b871151f909de76671b755c3",
+      "base@0.14.9/src/Int32.mo": "bcb4775ef68e0b2b5b872771abcda8eaef4e0a126562b0877e91b3a1ebaaffd6",
+      "base@0.14.9/src/Int64.mo": "7cfa15c6a8b777fb5f67e841da3d0960a5ef43c66d46acdf354e8a7dfac57d2d",
+      "base@0.14.9/src/Int8.mo": "dfdaf280fe2a1b7524cf82116ccdeea5c70cb27046b8addd3c3d9f387b17f594",
+      "base@0.14.9/src/Iter.mo": "140291f243dfcfdbedb54a264cce76b7481eeb8767224a41fa9951beaf067b67",
+      "base@0.14.9/src/IterType.mo": "1b6361f1b7ee81d1974719c8464c8c574aaee992c37c3c7b6c39f107a58af01c",
+      "base@0.14.9/src/List.mo": "d13e77eb05b4edcca55e7cc5ee7ce5018c5a137a7a67708e8eb54967c38673fb",
+      "base@0.14.9/src/Nat.mo": "d2d24f2b42365b3a54c8bb3cf467b94d1ec7f3271a7d0f671986c04a39a8b844",
+      "base@0.14.9/src/Nat16.mo": "42483fe26ec90fcfc5d90e82df945ea128d10145dada4ee8f68ee85e62f17841",
+      "base@0.14.9/src/Nat32.mo": "7919cf0598707ae3628d70caa3bb44c04e3bd940752b85481f4f071cde89b66a",
+      "base@0.14.9/src/Nat64.mo": "dce2861f9674d6301fb2b98475460e85b3d245537c52e3c7a90fac257e5c96f0",
+      "base@0.14.9/src/Nat8.mo": "b9266d0b5e284288beeca990963cb7a8c9492d69771c656d0501507a613802ba",
+      "base@0.14.9/src/None.mo": "b204a4964519117e6fa8ee82da5653376988cf618fc397205dfc8ea58f60d2d1",
+      "base@0.14.9/src/Option.mo": "72c9ddc183b6248375e0f96efd33881a130a465f97e6a3a553ffe8f16bb5fba7",
+      "base@0.14.9/src/Order.mo": "d8c76128271612469d052520f10af726556df78688729f9856b62ea292e0f43f",
+      "base@0.14.9/src/OrderedMap.mo": "d743491a4dca60fb446144617a1e813019ec1c9c345281144bc5103061fb2eb0",
+      "base@0.14.9/src/OrderedSet.mo": "44d4fd4e3b9587124996daebf52ec81cb83a350d02b56f1ab097f1ad3fef0e41",
+      "base@0.14.9/src/Prelude.mo": "7b4ea84cb683203c68d6135b524ca5587a1b23436d6733e0aaf723d36be4aa85",
+      "base@0.14.9/src/Principal.mo": "5e50eba952b7de62450264a2ece0af6edadd0b6dd4c8cfd2e432ca66022f70ab",
+      "base@0.14.9/src/RBTree.mo": "3e5766dbdc21e358f407718bd9a210af5a5dfb7a10843fe0e09b005fd3f4a07a",
+      "base@0.14.9/src/Random.mo": "15f6fd50d10a9eb401c3f18f19874fb334fec309e94499a46a0a876037dca266",
+      "base@0.14.9/src/Region.mo": "6ca3019aed15ad442a3a794000ac245b2bcbd846033966e446dc1a29986dbf0b",
+      "base@0.14.9/src/Result.mo": "4aa00198ee36ea3b60519f9c350e1c17b14b6ffa005b6d4edcff36a0a206f3af",
+      "base@0.14.9/src/Stack.mo": "4b2681e9ed562b02840b7a46b58e66b695a725f31b94f6c9952e95e81b703b84",
+      "base@0.14.9/src/Text.mo": "d21beb556b69c6a21bb2ba87830b132c4f46ec2f97abb2c34187198dc5a58818",
+      "base@0.14.9/src/Time.mo": "4e2a6126d0a2b0b862735adbde93620a70cb388af25a87c7b853650abd0743ab",
+      "base@0.14.9/src/Timer.mo": "e6302739637537d10fd84b6d0c7d79ac85f791d62d0e61090f9b93be8b8b8ced",
+      "base@0.14.9/src/Trie.mo": "63c0fbe6d48808630c7edf51d66140b8b2a43a734e425ab854234126e242cb07",
+      "base@0.14.9/src/TrieMap.mo": "6d69d887006cd1dff09331473f258141bccb251a04a3a8221b65720a4bf237ac",
+      "base@0.14.9/src/TrieSet.mo": "29b3314f43fad714fc7b68cc3b0dde00a7d8b02b6431afd7fe12304dc14f9612"
+    },
+    "icrc-84@0.1.0": {
+      "icrc-84@0.1.0/CHANGELOG.md": "d30debfd243473b70c08ea49c6fd3a4a4af9a7633dd9af4f33ab874e8a2f7c72",
+      "icrc-84@0.1.0/LICENSE": "40d60a66c29a830513b44a375829a8240f6b2b7b641667ea22d66953518cbc36",
+      "icrc-84@0.1.0/README.md": "cf59c9dea5d54928560e3a74d50c05e236d98438e3abddbbb8f6c4f45f0316ea",
+      "icrc-84@0.1.0/icrc-84.did": "c4578d0fd11b1771722fe62fcff1cbaa11df71d284f58c5aff09ef87db939f55",
+      "icrc-84@0.1.0/icrc-84.md": "741ee390f27341083c6c544f149b09d16d7e4d14b01ec93fc85596308f8f85ad",
+      "icrc-84@0.1.0/mops.toml": "c3fd0f340b417a35d3a7f8200cde95bffdab0008a385b465099f1b3826b4a722",
+      "icrc-84@0.1.0/src/lib.mo": "be61ecd3c1b1382c16b58bb4bc745ce2c4f16f07ab2f97559646bd54318aad17"
+    },
+    "test@2.1.1": {
+      "test@2.1.1/LICENSE": "9323eded2cdf2129732f5b7cd812f350eba0cf68451bb2e1726eaa749b9b1885",
+      "test@2.1.1/README.md": "76a5d6bf7756397519adeda163683aa63eb74cc2f2aeb65d383d57edae385af4",
+      "test@2.1.1/mops.toml": "9fc0e943832a78a99cfbccd1eea5c2665e93436004384f0903c3caf8b6e5984a",
+      "test@2.1.1/src/async.mo": "364d33b3ea035d5b20b14a6df9d2645d45a3dfbcf755a59e1236ecd03c0e6913",
+      "test@2.1.1/src/expect/async.mo": "c1518bd82ef8c2def86bc6b5fc1df1691eab9935adacc413cab4fe9f1eda6f4a",
+      "test@2.1.1/src/expect/expect-array.mo": "5b640887c2a033c2a2584d4e2a630ac73070fad4eea91ca818f4b077f658e1de",
+      "test@2.1.1/src/expect/expect-blob.mo": "0f6d3cb037ac637c8f9e688bf2b22f99104273bcc25ecdd85669505b407f9d85",
+      "test@2.1.1/src/expect/expect-bool.mo": "aac09fb62e3e51184233f909ff12275a7a9996d5cb0354b23b644d5ba20b99e0",
+      "test@2.1.1/src/expect/expect-call.mo": "8e0b46e6fa1e5b9ccaa04585759c5091a4311a756dd4dbc7d2ffd3f8c4ad7a01",
+      "test@2.1.1/src/expect/expect-char.mo": "2d572db5b2b59a3d81bdbcf0e9bb2d0fa6779aaae18c7dcf8f4efbf2fde1d5b1",
+      "test@2.1.1/src/expect/expect-int.mo": "b7d775b6b22007978b6e40e37e66f648a356a3dc8b603e3a1db98a3884647c8f",
+      "test@2.1.1/src/expect/expect-int16.mo": "41bbbcf2feb6771d1a5cb511dc6036f1e00b4408b4b524d420a13120aea20401",
+      "test@2.1.1/src/expect/expect-int32.mo": "bef183e0ce272082d619872a60c75a30567b26db2afd1ca4e56cf6534ef4479f",
+      "test@2.1.1/src/expect/expect-int64.mo": "6dc9351d9ce534b16816f51d4e9ddfd0940dbaa1d76fe4e4625260805efdf38a",
+      "test@2.1.1/src/expect/expect-int8.mo": "eefce98e69be550fc7edda76d5e3b661fa66e73f88414ec5d7bc66d84fbfe977",
+      "test@2.1.1/src/expect/expect-nat.mo": "224f85e3e96eb84d4d7f9828e220816d4792fb1910931b00ecd0699710224a02",
+      "test@2.1.1/src/expect/expect-nat16.mo": "3dbf17e08fecd34cab13ebfee97a886173480fdd7a9e1c0ab17bbb2cac67354c",
+      "test@2.1.1/src/expect/expect-nat32.mo": "81c025c8d32590c14f6aa454653971cdd75033faa9365a804a91cd13623745ae",
+      "test@2.1.1/src/expect/expect-nat64.mo": "9889cabe96ede8b76d61b9a2e625872043d334d4d5d807b389cbdf2d9373d39a",
+      "test@2.1.1/src/expect/expect-nat8.mo": "dab31f87a724c88216aa3d2d6b061510cfc56437a906069f3cde707015d73bf1",
+      "test@2.1.1/src/expect/expect-option.mo": "b87749f2aea8603ff42b5c2c77c1358c36953f657bfedaee080f2141535480e6",
+      "test@2.1.1/src/expect/expect-principal.mo": "298a02574700b7fb507d40b373579ebbfa0eee8c5ec8577a5794ddf3ece687dc",
+      "test@2.1.1/src/expect/expect-result.mo": "e88ffb67d5fe0b969e3de4dbdb0129a6441d5431ab76d6493557ef7b724112ef",
+      "test@2.1.1/src/expect/expect-text.mo": "b9ec4564c0c0c2254584956107b8ce01e20ed9bdd5ff7c56b7cabaffd1057e9c",
+      "test@2.1.1/src/expect/lib.mo": "b74da3928ed8c23c31b5979059f0ac549cd7f09e7a29af9b105d8f9e32e192ed",
+      "test@2.1.1/src/expect/utils.mo": "d7e3b792b4ab12455f6ba285f747de1c53d73649105633c5477985a2064894b5",
+      "test@2.1.1/src/lib.mo": "f86a9f8a50221e17f6b695ce9d077221b21700e5ebedab51c4d43801adf39026",
+      "test@2.1.1/src/utils.mo": "6d197e934f6b57f582d56745b2534e6df97f945fdab484c79b2b43d44c561804"
+    },
+    "vector@0.4.1": {
+      "vector@0.4.1/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "vector@0.4.1/NOTICE": "71e037856ba594c2b26f5d97a1f77a907ab2013af8cbb124857ca8b53022f83f",
+      "vector@0.4.1/README.md": "4a09aa037e996de272ffe72f5e4f92171a5f1c67e17755e4cf6fdada9778c360",
+      "vector@0.4.1/mops.toml": "ef733cec14cad0daababe2df3134ac4da46eefebb778b93c3076701eed27caba",
+      "vector@0.4.1/src/Class.mo": "5c5ad6caf6d1c2c38b071eadb6da66fcdc002ab5e8b427ce9827d9ecb4ab78a5",
+      "vector@0.4.1/src/lib.mo": "5db47b6aef87a9b39794effb7e3e4cdc4adfab9670d9de80e8735f76ad1876d5"
+    }
+  }
+}

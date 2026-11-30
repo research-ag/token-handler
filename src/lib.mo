@@ -188,12 +188,14 @@ module {
     public func state() : State {
       let d = depositManager.state();
       let w = withdrawalManager.state();
+      let a = allowanceManager.state();
       {
         balance = {
           deposited = d.funds.deposited;
           underway = d.funds.underway;
           queued = d.funds.queued;
-          consolidated = d.totalConsolidated - w.totalWithdrawn;
+          // funds in the main account: consolidated deposits plus funds drawn from allowances, minus withdrawals
+          consolidated = d.totalConsolidated + a.totalCredited - w.totalWithdrawn;
           usableDeposit = data.usableDeposit();
         };
         flow = {
