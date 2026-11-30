@@ -139,11 +139,12 @@ module {
     ret;
   };
 
-  /// Returns a user's last know (= tracked) deposit
-  /// Null means the principal is locked, hence no value is available.
-  public func trackedDeposit(self : TokenHandler, p : Principal) : ?Nat = switch (self.data.get(p)) {
-    case null null;
-    case (?entry) ?entry.deposit();
+  /// Returns a user's last known (= tracked) deposit.
+  /// Null means the principal is locked (a notification or consolidation is underway),
+  /// hence no value is available.
+  public func trackedDeposit(self : TokenHandler, p : Principal) : ?Nat {
+    let entry = self.data.entry(p);
+    if (entry.locked()) null else ?entry.deposit();
   };
 
   /// Returns the current `TokenHandler` state.
