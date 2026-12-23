@@ -139,6 +139,7 @@ actor class Example() = self {
       case null {};
     };
 
+    // This throws if the outcome of the transfer is unknown. We pass the error on and do not refund.
     let res = await* assetInfo.handler.withdrawFromCredit(caller, args.to, args.amount, args.expected_fee, handlerCtxs.at(assetIndex));
     switch (res) {
       case (#ok(txid, amount)) #Ok({ txid; amount });
@@ -159,7 +160,10 @@ actor class Example() = self {
     #seconds 60,
     func() : async () {
       for (i in assets.keys()) {
-        await* assets.at(i).handler.trigger(10, handlerCtxs.at(i));
+        // one self-call per asset, a trap for one asset does not affect the others
+        try await async {
+          await* assets.at(i).handler.trigger(10, handlerCtxs.at(i));
+        } catch _ {};
       };
     },
   );
@@ -204,6 +208,8 @@ actor class Example() = self {
         func(p : Principal, event : TokenHandler.LogEvent) = journal.add((Time.now(), p, event)),
       )
     );
+    // get the fee before the first deposit
+    ignore await* handler.fetchFee(handlerCtxs.at(id));
     #Ok(id);
   };
 

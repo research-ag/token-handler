@@ -6,4 +6,4 @@ token-handler = "../"
 # token-handler = "0.0.4"
 
 [toolchain]
-moc = "2.0.0"
+moc = "2.3.1"

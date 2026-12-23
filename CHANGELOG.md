@@ -2,9 +2,20 @@
 
 ## 0.1.0
 
-- Require moc 2.0.0: `async*` helpers are now called with dot notation
+- Breaking: `TokenHandler` is a stable record with module functions. Use `Migration.migrateStableDataV1` for data from 0.0.4
+- Require moc 2.2.0, which fixes `finally` clauses that did not run
+- Each transfer runs in its own self-call together with its bookkeeping. A trap in later code cannot undo it
+- Withdrawals and allowance deposits throw if the outcome of the transfer is unknown. The credit is not returned in this case
+- Add `resolveWithdrawal`, `resolveConsolidation` and `unfreeze`
+- Do not accept accounts of the service as source of an allowance deposit, reject malformed subaccounts
+- User transfers do not change the tracked ledger fee directly, the fee is read from the ledger
+- A deposit that cannot be consolidated does not block other deposits
+- `notify` detects all decreased deposits and always releases its lock
+- `trackedDeposit` returns `null` only while the principal is locked
+- `depositFromAllowance` returns the allowance fee (including surcharge) in `#BadFee`
+- `state()` includes allowance deposits in the consolidated balance
+- Fix traps in `state()`, in the invariant check and after a fee change during a consolidation
 - Bump `core` to `2.6.2` and `icrc-84` to `0.1.4`; dev-dependency `async-test` to `0.1.0`
-- Replace deprecated `core` calls and fix moc 2.0.0 warnings in src, tests and example
 - CI: build the example with the mops toolchain moc instead of dfx 0.23
 
 ## 0.0.4

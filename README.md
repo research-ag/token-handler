@@ -76,13 +76,24 @@ A service can also support multiple tokens, but to do this it has to operate sep
 
 ### TokenHandler options
 
-| Property name          | Type                        | Description                                                              |
-| ---------------------- | --------------------------- | ------------------------------------------------------------------------ |
-| ledgerApi              | LedgerAPI                   | Object that represents the ledger API.                                   |
-| ownPrincipal           | Principal                   | Service principal.                                                       |
-| initialFee             | Nat                         | Initial fee value.                                                       |
-| triggerOnNotifications | Bool                        | Flag that enables scheduling consolidation after a deposit notification. |
-| log                    | (Principal, LogEvent) -> () | Callback that is used to log events inside the token handler.            |
+| Property name          | Type      | Description                                                              |
+| ---------------------- | --------- | ------------------------------------------------------------------------ |
+| ownPrincipal           | Principal | Service principal.                                                       |
+| initialFee             | Nat       | Initial fee value.                                                       |
+| triggerOnNotifications | Bool      | Flag that enables scheduling consolidation after a deposit notification. |
+
+Most functions also take a `TokenHandlerContext`. It is not stable and must be created again after an upgrade. Always create it with `TokenHandlerContext.new(handler, ledgerApi, log)`. Do not build the record by hand: the fee accounting depends on its callbacks.
+
+Call `fetchFee` when you register a new token, before you accept deposits.
+
+### Calling rules
+
+- Do not hold several futures of the functions in this package and await them later. Await them one after the other, or place each one in its own self-call.
+- `#err` from `withdrawFromCredit`, `withdrawFromPool` or `depositFromAllowance` means that no tokens were moved. For a withdrawal the credit was returned.
+- If one of these functions **throws** after it called the ledger then the outcome is unknown. **Do not refund the user.** An `#error` event with the details was logged.
+- After an unknown outcome, look the transfer up on the ledger and settle it with `resolveWithdrawal` or `resolveConsolidation`. Until then the amount of a withdrawal stays in `lockedFunds`, and the user of a consolidation stays locked. Stop the canister first so that no call is in flight. An allowance deposit has no such function: if it was executed then the user has to be credited by the application.
+- A frozen handler stays frozen across upgrades. Investigate the reason, then call `unfreeze`.
+- `resolveWithdrawal`, `resolveConsolidation` and `unfreeze` must only be available to administrators.
 
 ### Fees processing
 
@@ -93,7 +104,7 @@ Depending on the operation, fees are calculated as follows:
 | Operation                   | Fee value              |
 | --------------------------- | ---------------------- |
 | Deposit via direct transfer | surcharge + ledger_fee |
-| Deposit via an allowance    | surcharge              |
+| Deposit via an allowance    | surcharge + ledger_fee |
 | Withdrawal from credit      | surcharge + ledger_fee |
 | Withdrawal from pool        | ledger_fee             |
 
@@ -111,7 +122,7 @@ There are two steps required when a user makes a deposit with the direct transfe
 
 After the user has made a transfer to the deposit account and notified the service, consolidation is scheduled. Consolidation is the process by which deposits are processed, that is, deposit funds are transferred from deposit accounts to the main account.
 
-🔗 [Structure vizualisation](https://github.com/research-ag/token-handler/assets/154005444/9e3c81db-2671-44ab-ba10-9c37febdaed9)
+🔗 [Structure visualization](https://github.com/research-ag/token-handler/assets/154005444/9e3c81db-2671-44ab-ba10-9c37febdaed9)
 
 🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/6c165fda-ac79-440d-8460-7dfdd114f15f)
 
@@ -121,20 +132,20 @@ Diagram representing the structural specifics of the deposit via an allowance
 
 An alternative way to make deposits is via an allowance which is possible thanks to the standard ICRC-2. The standard extension specifies a way for an account owner to delegate token transfers to a third party on the owner's behalf.
 
-There are two steps required when a user makes a deposit with the direct transfer method:
+There are two steps required when a user makes a deposit with the allowance method:
 
 1. Approve an allowance to the service.
 2. Call the deposit method with the desired amount.
 
 Unlike deposit via direct transfer, deposit via an allowance allows to deposit in 1 step since there is no intermediate step with a deposit account. Accordingly, there is no consolidation and we only have one transfer within the deposit process. Allowances are simpler to process for the service, so overall transaction fees are lower.
 
-But allowances due not always work, for example if:
+But allowances do not always work, for example if:
 
 - the ICRC-1 ledger does not support ICRC-2
 - the user's wallet does not support ICRC-2 (currently most wallets)
 - the user wants to make a deposit directly from an exchange
 
-🔗 [Structure vizualisation](https://github.com/research-ag/token-handler/assets/154005444/34ab07eb-6594-4cd5-82c0-e14b9d41bebe)
+🔗 [Structure visualization](https://github.com/research-ag/token-handler/assets/154005444/34ab07eb-6594-4cd5-82c0-e14b9d41bebe)
 
 🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/584600ec-b35d-464d-b731-4d6b0825ec52)
 
@@ -155,51 +166,21 @@ Full API documentation can be found [here](https://mops.one/token-handler/docs/
 
 ## Migration guide
 
-### Upgrading from <=0.0.4 to >0.0.4
+### Upgrading from 0.0.4
 
-Starting with versions > 0.0.4, the internal representation of `TokenHandler.StableData` has changed. If you persist the token handler state in stable memory using `TokenHandler.StableData`, you must migrate the old data.
-
-- Old type name: `TokenHandler.StableDataV1`
-- New type name: `TokenHandler.StableData`
-- Migration function: `TokenHandler.migrateStableDataV1 : (TokenHandler.StableDataV1) -> TokenHandler.StableData`
-
-Minimal example (just the migration step):
+Version 0.0.4 stored the result of `share()`. The current `TokenHandler` is a record that can be stored directly. Convert the old data with `Migration.migrateStableDataV1`:
 
 ```motoko
-import TokenHandler "mo:token-handler";
+import Migration "mo:token-handler/Migration";
 
-let stableData : TokenHandler.StableData = TokenHandler.migrateStableDataV1(oldStableData);
+let handler = Migration.migrateStableDataV1(
+  oldStableData, // : Migration.StableDataV1
+  { ownPrincipal; triggerOnNotifications = true },
+);
 
 ```
 
-Typical upgrade pattern with stable variables:
-
-```motoko
-import TokenHandler "mo:token-handler";
-
-(
-  with migration = func(
-    old : {
-      thData : TokenHandler.StableDataV1;
-    }
-  ) : {
-    thData : TokenHandler.StableData;
-  } = {
-    thData = TokenHandler.migrateStableDataV1(old.thData);
-  }
-)
-persistent actor class MyClass() {
-  var thData : TokenHandler.StableData;
-  ....;
-};
-
-```
-
-Notes:
-
-- Only projects that store `TokenHandler.StableData` in stable memory are affected.
-- If you never persisted `TokenHandler.StableData`, you can ignore this migration.
-- Versions that introduce the new type are > 0.0.4.
+The function needs the principal of the canister, which is not available inside a `with migration` expression. Keep the old variable during the first upgrade, convert it in the actor body and drop the variable in the next upgrade. Like an upgrade within version 0.0.4, the migration unfreezes a frozen handler.
 
 ## Implementation
 
@@ -208,7 +189,7 @@ We have the following modules:
 | Module        | Description                                                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | icrc1-api     | ICRC1 type and interface definitions                                                                                                                                                              |
-| icrc1-agent   | Catches async errors, its functions never throw, simplified argument, no error inspection (pass-through), no retries                                                                              |
+| icrc1-agent   | Catches async errors, its functions never throw, simplified argument, distinguishes calls that were not executed from calls with unknown outcome, no retries                                      |
 | icrc84-helper | Easy access to subaccounts with embedded principal, amount arguments have their fee application "reversed", catches BadFee errors, tracks fee changes, stateless except for fee value, no retries |
 
 Dependency graph:
@@ -217,10 +198,25 @@ Dependency graph:
 flowchart TD
   A[icrc84-helper] --> B[icrc1-agent]
   B --> C[icrc1-api]
-  D[CreditManager] --> E[IntMap]
-  F[AccountManager] --> G[DepositRegistry] --> H[NatMapWithLock]
-  F --> D
-  F --> A
+  L[lib] --> D[DepositManager]
+  L --> W[WithdrawalManager]
+  L --> AM[AllowanceManager]
+  L --> CM[CreditManager]
+  L --> FM[FeeManager]
+  L --> DA[Data]
+  L --> A
+  D --> A
+  W --> A
+  AM --> A
+  D --> FM
+  W --> FM
+  W --> CM
+  AM --> FM
+  D --> DA
+  W --> DA
+  AM --> DA
+  CM --> DA
+  FM --> DA
 ```
 
 ## Copyright
