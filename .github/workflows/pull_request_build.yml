@@ -46,12 +46,10 @@ jobs:
 
       - name: Get didc
         run: |
-          release=$(curl --silent "https://api.github.com/repos/dfinity/candid/releases/latest" | awk -F\" '/tag_name/ { print $4 }')
-          if [[ "$release" == didc-v* ]]; then
-            curl -fsSL "https://github.com/dfinity/candid/releases/download/$release/didc-x86_64-unknown-linux-gnu.tar.xz" | tar -xJ --strip-components=1 -C /home/runner/bin didc-x86_64-unknown-linux-gnu/didc
-          else
-            curl -fsSL "https://github.com/dfinity/candid/releases/download/$release/didc-linux64" > /home/runner/bin/didc
-          fi
+          curl -fsSL -o didc.tar.xz https://github.com/dfinity/candid/releases/download/didc-v0.6.2/didc-x86_64-unknown-linux-gnu.tar.xz
+          echo "9990d2646a2b023df50c8765fd34e43951ba947303d3ce9d06590b2d58e89469  didc.tar.xz" | sha256sum -c
+          tar -xJf didc.tar.xz --strip-components=1 -C /home/runner/bin didc-x86_64-unknown-linux-gnu/didc
+          rm didc.tar.xz
           chmod +x /home/runner/bin/didc
           echo "/home/runner/bin" >> $GITHUB_PATH
 
