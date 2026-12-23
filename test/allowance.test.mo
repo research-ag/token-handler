@@ -72,14 +72,14 @@ do {
   let mock_ledger = MockLedger.MockLedger(DEBUG, "allowance withdrawal");
   let (handler, ctx, journal, state) = Util.createHandler(mock_ledger, false);
 
-  ignore mock_ledger.transfer_from_.stage_unlocked(? #Ok 42);
+  ignore mock_ledger.transfer_from_.stage_unlocked(?#Ok 42);
   assert (await* handler.depositFromAllowance(user1, user1_account, 10, null, ctx)) == #ok(10, 42);
   assert state() == (0, 10, 0);
   assert journal.hasEvents([
     #allowanceDrawn { amount = 10; credited = 10; surcharge = 0 },
   ]);
 
-  ignore mock_ledger.transfer_.stage_unlocked(? #Ok 43);
+  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 43);
   assert (await* handler.withdrawFromCredit(user1, user2_account, 10, null, ctx)) == #ok(43, 10);
   assert handler.userCredit(user1) == 0;
   assert state() == (0, 0, 0);
@@ -106,7 +106,8 @@ do {
     #surchargeUpdated({ new = 2; old = 0 }),
   ]);
 
-  ignore mock_ledger.transfer_from_.stage_unlocked(? #Err(#BadFee { expected_fee = 4 }));
+  ignore mock_ledger.transfer_from_.stage_unlocked(?#Err(#BadFee { expected_fee = 4 }));
+  ignore mock_ledger.fee_.stage_unlocked(?4); // the handler asks the ledger for its fee
   assert (await* handler.depositFromAllowance(user1, user1_account, 10, ?5, ctx)) == #err(#BadFee { expected_fee = 6 });
   assert handler.fee(#allowance) == 6;
   assert handler.userCredit(user1) == 0;

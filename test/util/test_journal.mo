@@ -20,6 +20,7 @@ module {
     var handlerPool : Int = 0;
     var pool = 0;
     var fees = 0;
+    var ledgerFee_ = 0;
 
     public func checkInvariant(p : Principal, event : TokenHandler.LogEvent) : Bool {
       switch event {
@@ -41,16 +42,6 @@ module {
           creditSum += value;
         };
         case (
-          #consolidationFeeAdjusted {
-            reserved;
-            paid;
-          }
-        ) {
-          handlerPool += reserved - paid;
-          assert fees + paid - reserved >= 0;
-          fees := Int.abs(fees + paid - reserved);
-        };
-        case (
           #consolidated {
             deducted;
             credited;
@@ -59,7 +50,9 @@ module {
         ) {
           deposited -= deducted;
           totalConsolidated += credited;
-          fees -= fee;
+          // the fee reserved for the deposit is the current ledger fee, the difference to the paid fee goes to the pool
+          fees -= ledgerFee_;
+          handlerPool += ledgerFee_ : Int - fee;
         };
 
         case (#credited value) {
@@ -73,9 +66,11 @@ module {
 
         case (
           #feeUpdated {
+            new;
             delta;
           }
         ) {
+          ledgerFee_ := new;
           handlerPool -= delta;
           assert fees + delta >= 0;
           fees := Int.abs(fees + delta);

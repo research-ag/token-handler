@@ -35,6 +35,7 @@ do {
   // Case 2: the ledger reports a BadFee; the tracked fee is updated and the
   // call fails without crediting the user.
   ignore mock_ledger.transfer_from_.stage_unlocked(?#Err(#BadFee({ expected_fee = 7 })));
+  ignore mock_ledger.fee_.stage_unlocked(?7); // the handler asks the ledger for its fee
   assert (await* handler.depositFromAllowance(user1, user1_account, 5, null, ctx)) == #err(#BadFee({ expected_fee = 8 }));
   assert handler.ledgerFee() == 7; // fee auto-updated from the ledger response
   assert handler.userCredit(user1) == 10; // unchanged

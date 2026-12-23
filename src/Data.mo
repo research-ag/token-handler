@@ -182,11 +182,14 @@ module {
       return correct;
     };
 
-    public func getMaxEligibleDeposit<K>(self : Data<K>, threshold : Nat) : ?Entry.Entry<K> {
+    public func getMaxEligibleDeposit<K>(self : Data<K>, threshold : Nat) : ?Entry.Entry<K> = getMaxEligibleDepositExcept(self, threshold, func(_) = false);
+
+    /// Returns the largest unlocked deposit above `threshold` whose key is not skipped.
+    public func getMaxEligibleDepositExcept<K>(self : Data<K>, threshold : Nat, skip : K -> Bool) : ?Entry.Entry<K> {
       if (updateUnusableDeposit(self, threshold)) return null;
       for (((deposit, key), value) in self.depositsTree.reverseEntries()) {
         if (deposit <= threshold) return null;
-        if (not value.lock) return ?{
+        if (not value.lock and not skip(key)) return ?{
           var inside = true;
           key_ = key;
           value;

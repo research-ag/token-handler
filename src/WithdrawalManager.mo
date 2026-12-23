@@ -1,3 +1,4 @@
+import Error "mo:core/Error";
 import Principal "mo:core/Principal";
 import { type Result } "mo:core/Types";
 
@@ -5,6 +6,7 @@ import CreditManager "CreditManager";
 import { Data; Entry } "Data";
 import FeeManager "FeeManager";
 import ICRC1 "icrc1-api";
+import ICRC1Agent "icrc1-agent";
 import ICRC84Helper "icrc84-helper";
 import Types "types";
 
@@ -43,6 +45,10 @@ module {
   /// Returns ICRC1 transaction index and amount of transferred tokens (fee excluded).
   /// creditAmount = amount of credit being deducted
   /// amount of tokens that the `to` account receives = creditAmount - userExpectedFee
+  ///
+  /// #err means that nothing was transferred and the credit was returned.
+  /// Throws if the outcome of the transfer is unknown. In that case the credit is NOT returned, `creditAmount` stays
+  /// in `lockedFunds` and an #error event is logged. The caller must not refund the user. See `resolve`.
   public func withdraw(
     self : WithdrawalManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -65,6 +71,7 @@ module {
       case (?f) if (f != realFee) return #err(#BadFee { expected_fee = realFee });
     };
     if (creditAmount <= realFee) return #err(#TooLowQuantity);
+    if (not ICRC84Helper.isValidAccount(to)) return #err(#GenericError { error_code = 0; message = "invalid subaccount" });
 
     let (ok, principal) = switch (p) {
       case null (creditManager.burnPool(creditAmount), noPrincipal);
@@ -84,46 +91,110 @@ module {
       case null creditAmount;
     };
 
-    let res = await* icrc84.send(to, amountToSend, ctx);
+    let ledgerFee = feeManager.ledgerFee(icrc84);
+    ignore ctx.assertInvariant();
 
-    switch (res) {
-      case (#ok txid) {
-        switch (p) {
-          case (?pp) {
-            data.changeHandlerPool(surcharge);
-
-            ctx.log(pp, #withdraw { to; amount = creditAmount; withdrawn = amountToSend; surcharge });
-          };
-          case null {
-            ctx.log(noPrincipal, #withdraw { to; amount = creditAmount; withdrawn = creditAmount; surcharge = 0 });
-          };
-        };
-
-        self.lockedFunds -= creditAmount;
-        self.totalWithdrawn += amountToSend;
-
-        #ok(txid, creditAmount - realFee : Nat);
-      };
-      case (#err(error)) {
-        let realFee = switch (p) {
-          case null feeManager.ledgerFee(icrc84);
-          case _ feeManager.fee(icrc84);
-        };
-        let newError = switch (error) {
-          case (#BadFee _) #BadFee { expected_fee = realFee };
-          case _ error;
-        };
-
-        self.lockedFunds -= creditAmount;
-        switch (p) {
-          case (?pp) assert data.entry(pp).changeCredit(creditAmount);
-          case null creditManager.changePool(creditAmount);
-        };
-
-        ctx.log(principal, #locked(-creditAmount));
-
-        #err(newError);
+    func refund() {
+      self.lockedFunds -= creditAmount;
+      switch (p) {
+        case (?pp) ignore data.entry(pp).changeCredit(creditAmount);
+        case null creditManager.changePool(creditAmount);
       };
     };
+
+    // The self-call makes the ledger call and does the bookkeeping for its response, nothing else.
+    // Its effects are committed when it returns, traps in the code below or in the caller cannot undo them.
+    let res : ICRC1Agent.TransferResult = try {
+      await async {
+        let res = await* icrc84.send(to, amountToSend, ledgerFee, ctx);
+        switch (res) {
+          case (#ok _) settle(self, data, creditAmount, amountToSend);
+          case (#err(#CallOutcomeUnknown _)) {};
+          case (#err _) refund();
+        };
+        res;
+      };
+    } catch (e) {
+      let failure = ICRC1Agent.classify(e);
+      // the self-call did not run
+      if (failure == #CallIcrc1LedgerError) refund();
+      #err(failure);
+    };
+
+    // The bookkeeping is done. What follows can trap without consequences for the funds.
+    switch (res) {
+      case (#ok txid) {
+        ctx.log(principal, #withdraw { to; amount = creditAmount; withdrawn = amountToSend; surcharge = creditAmount - amountToSend : Nat });
+        #ok(txid, creditAmount - realFee : Nat);
+      };
+      case (#err(#CallOutcomeUnknown message)) {
+        let text = "Withdrawal outcome unknown: " # debug_show {
+          p;
+          to;
+          creditAmount;
+          withdrawn = amountToSend;
+          message;
+        };
+        ctx.log(principal, #error text);
+        throw Error.reject(text);
+      };
+      case (#err(error)) {
+        ctx.log(principal, #locked(-creditAmount));
+        switch (error) {
+          case (#BadFee { expected_fee }) {
+            if (await* icrc84.refreshFee(res, ledgerFee, ctx)) {
+              return #err(#GenericError { error_code = 0; message = "the ledger requires fee " # debug_show expected_fee # " for this destination" });
+            };
+            #err(#BadFee { expected_fee = switch (p) { case null feeManager.ledgerFee(icrc84); case _ feeManager.fee(icrc84) } });
+          };
+          case (#CallOutcomeUnknown _) #err(#CallIcrc1LedgerError); // unreachable
+          case (#BadBurn x) #err(#BadBurn x);
+          case (#InsufficientFunds x) #err(#InsufficientFunds x);
+          case (#TooOld) #err(#TooOld);
+          case (#CreatedInFuture x) #err(#CreatedInFuture x);
+          case (#Duplicate x) #err(#Duplicate x);
+          case (#TemporarilyUnavailable) #err(#TemporarilyUnavailable);
+          case (#GenericError x) #err(#GenericError x);
+          case (#CallIcrc1LedgerError) #err(#CallIcrc1LedgerError);
+        };
+      };
+    };
+  };
+
+  /// Bookkeeping for an executed withdrawal. Must not trap.
+  func settle(self : WithdrawalManager, data : Data.Data<Principal>, creditAmount : Nat, withdrawn : Nat) {
+    self.lockedFunds -= creditAmount;
+    self.totalWithdrawn += withdrawn;
+    data.changeHandlerPool(creditAmount : Int - withdrawn);
+  };
+
+  /// Settles a withdrawal whose outcome was unknown, after an operator looked it up on the ledger.
+  /// Values are those from the #error event. `withdrawn` includes the ledger fee.
+  /// Must not be called for a withdrawal that is still in flight.
+  public func resolve(
+    self : WithdrawalManager,
+    data : Data.Data<Principal>,
+    creditManager : CreditManager.CreditManager,
+    p : ?Principal,
+    to : ICRC1.Account,
+    creditAmount : Nat,
+    withdrawn : Nat,
+    executed : Bool,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    if (creditAmount > self.lockedFunds or withdrawn > creditAmount) return false;
+    if (executed) { settle(self, data, creditAmount, withdrawn) } else {
+      self.lockedFunds -= creditAmount;
+      switch (p) {
+        case (?pp) ignore data.entry(pp).changeCredit(creditAmount);
+        case null creditManager.changePool(creditAmount);
+      };
+    };
+    let principal = switch (p) {
+      case (?pp) pp;
+      case null Principal.fromBlob("");
+    };
+    ctx.log(principal, if (executed) #withdraw { to; amount = creditAmount; withdrawn; surcharge = creditAmount - withdrawn : Nat } else #locked(-creditAmount));
+    true;
   };
 };

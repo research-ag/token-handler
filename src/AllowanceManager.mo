@@ -1,7 +1,9 @@
+import Error "mo:core/Error";
 import Principal "mo:core/Principal";
 import R "mo:core/Result";
 
 import ICRC1 "icrc1-api";
+import ICRC1Agent "icrc1-agent";
 import ICRC84Helper "icrc84-helper";
 
 import { Data; Entry } "Data";
@@ -33,6 +35,9 @@ module {
   /// This method allows a user to deposit tokens by setting up an allowance on their account with the service
   /// principal as the spender and then calling this method to transfer the allowed tokens.
   /// `amount` = credit-side amount.
+  ///
+  /// #err means that nothing was drawn.
+  /// Throws if the outcome is unknown. In that case nothing is credited and an #error event is logged.
   public func depositFromAllowance(
     self : AllowanceManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -44,6 +49,10 @@ module {
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
   ) : async* DepositFromAllowanceResponse {
+    // The source must be an external account, never an account of the service.
+    if (source.owner == ctx.ownPrincipal) return #err(#GenericError { error_code = 0; message = "source account is owned by the service" });
+    if (not ICRC84Helper.isValidAccount(source)) return #err(#GenericError { error_code = 0; message = "invalid subaccount" });
+
     let surcharge_ = feeManager.surcharge;
     let fee = feeManager.fee(icrc84);
 
@@ -52,28 +61,60 @@ module {
       case (?f) if (f != fee) return #err(#BadFee { expected_fee = fee });
     };
 
-    let res = await* icrc84.draw(p, source, creditAmount + fee, ctx);
+    let ledgerFee = feeManager.ledgerFee(icrc84);
+    ignore ctx.assertInvariant();
 
-    if (res.isOk()) {
-      self.totalCredited += creditAmount + surcharge_;
-      assert data.entry(p).changeCredit(creditAmount);
-      data.changeHandlerPool(surcharge_);
-
-      ctx.log(
-        p,
-        #allowanceDrawn {
-          amount = creditAmount + surcharge_;
-          credited = creditAmount;
-          surcharge = surcharge_;
-        },
-      );
-    };
+    // see WithdrawalManager.withdraw
+    let res : ICRC1Agent.TransferFromResult = try {
+      await async {
+        let res = await* icrc84.draw(p, source, creditAmount + fee, ledgerFee, ctx);
+        if (res.isOk()) {
+          self.totalCredited += creditAmount + surcharge_;
+          ignore data.entry(p).changeCredit(creditAmount);
+          data.changeHandlerPool(surcharge_);
+        };
+        res;
+      };
+    } catch (e) #err(ICRC1Agent.classify(e));
 
     switch (res) {
-      case (#ok txid) #ok(creditAmount, txid);
+      case (#ok txid) {
+        ctx.log(
+          p,
+          #allowanceDrawn {
+            amount = creditAmount + surcharge_;
+            credited = creditAmount;
+            surcharge = surcharge_;
+          },
+        );
+        #ok(creditAmount, txid);
+      };
+      case (#err(#CallOutcomeUnknown message)) {
+        let text = "Allowance deposit outcome unknown: " # debug_show {
+          p;
+          source;
+          creditAmount;
+          surcharge = surcharge_;
+          message;
+        };
+        ctx.log(p, #error text);
+        throw Error.reject(text);
+      };
       // the ledger reports its own fee, translate it to the allowance fee
-      case (#err(#BadFee _)) #err(#BadFee { expected_fee = feeManager.fee(icrc84) });
-      case (#err err) #err(err);
+      case (#err(#BadFee { expected_fee })) {
+        if (await* icrc84.refreshFee(res, ledgerFee, ctx)) {
+          return #err(#GenericError { error_code = 0; message = "the ledger requires fee " # debug_show expected_fee # " for this source" });
+        };
+        #err(#BadFee { expected_fee = feeManager.fee(icrc84) });
+      };
+      case (#err(#BadBurn x)) #err(#BadBurn x);
+      case (#err(#InsufficientFunds x)) #err(#InsufficientFunds x);
+      case (#err(#InsufficientAllowance x)) #err(#InsufficientAllowance x);
+      case (#err(#CreatedInFuture x)) #err(#CreatedInFuture x);
+      case (#err(#Duplicate x)) #err(#Duplicate x);
+      case (#err(#TemporarilyUnavailable)) #err(#TemporarilyUnavailable);
+      case (#err(#GenericError x)) #err(#GenericError x);
+      case (#err(#CallIcrc1LedgerError)) #err(#CallIcrc1LedgerError);
     };
   };
 

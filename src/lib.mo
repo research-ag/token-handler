@@ -112,6 +112,14 @@ module {
   /// Checks if the TokenHandler is frozen.
   public func isFrozen(self : TokenHandler) : Bool = self.isFrozen_;
 
+  /// Unfreezes the handler after the reason was investigated. A frozen handler stays frozen across upgrades.
+  /// Freezes it again and returns false if the books do not match.
+  /// The application must restrict this function to its administrators.
+  public func unfreeze(self : TokenHandler, ctx : Types.TokenHandlerContext) : Bool {
+    self.isFrozen_ := false;
+    assertInvariant(self, ctx);
+  };
+
   /// Freezes the handler in case of unexpected errors and logs the error message to the journal.
   func freezeTokenHandler(self : TokenHandler, errorText : Text, ctx : Types.TokenHandlerContext) : () {
     self.isFrozen_ := true;
@@ -131,7 +139,7 @@ module {
   public func fee(self : TokenHandler, _ : { #deposit; #allowance; #withdrawal }) : Nat = self.feeManager.fee(self.ledger);
 
   /// Fetches and updates the fee from the ICRC1 ledger.
-  /// Returns the new fee, or `null` if fetching is already in progress.
+  /// Returns the new fee, or `null` if fetching is already in progress or the ledger call failed.
   public func fetchFee(self : TokenHandler, ctx : Types.TokenHandlerContext) : async* ?Nat {
     if (self.isFrozen_) Runtime.trap("The token handler is frozen");
     let ret = await* self.ledger.loadFee(ctx);
@@ -158,7 +166,8 @@ module {
         underway = d.funds.underway;
         queued = d.funds.queued;
         // funds in the main account: consolidated deposits plus funds drawn from allowances, minus withdrawals
-        consolidated = d.totalConsolidated + a.totalCredited - w.totalWithdrawn;
+        // it can be negative if someone sent tokens to the main account directly and they were withdrawn as credit
+        consolidated = Int.abs(Int.max(0, (d.totalConsolidated + a.totalCredited : Int) - w.totalWithdrawn));
         usableDeposit = self.data.usableDeposit();
       };
       flow = {
@@ -183,13 +192,14 @@ module {
   /// Gets the current credit amount associated with a specific principal.
   public func userCredit(self : TokenHandler, p : Principal) : Nat = self.data.entry(p).credit();
 
-  /// Gets the current credit amount in the pool.
+  /// Gets the current credit amount in the handler pool (collected surcharges minus fee corrections).
   public func handlerCredit(self : TokenHandler) : Int = self.data.handlerPoolBalance();
 
+  /// Gets the current credit amount in the pool (credit debited from users, withdrawable with `withdrawFromPool`).
   public func poolCredit(self : TokenHandler) : Nat = self.creditManager.poolBalance();
 
-  /// Adds amount to P’s credit.
-  /// With checking the availability of sufficient funds.
+  /// Moves amount from the pool to P’s credit.
+  /// Returns `false` if the pool balance is insufficient.
   public func creditUser(self : TokenHandler, p : Principal, amount : Nat, ctx : Types.TokenHandlerContext) : Bool {
     if (self.isFrozen_) Runtime.trap("The token handler is frozen");
     let ret = self.creditManager.creditUser(self.data, p, amount, ctx);
@@ -197,8 +207,8 @@ module {
     ret;
   };
 
-  /// Deducts amount from P’s credit.
-  /// With checking the availability of sufficient funds in the pool.
+  /// Moves amount from P’s credit to the pool.
+  /// Returns `false` if P’s credit is insufficient.
   public func debitUser(self : TokenHandler, p : Principal, amount : Nat, ctx : Types.TokenHandlerContext) : Bool {
     if (self.isFrozen_) Runtime.trap("The token handler is frozen");
     let ret = self.creditManager.debitUser(self.data, p, amount, ctx);
@@ -224,6 +234,7 @@ module {
   };
 
   /// Transfers the specified amount from the user's allowance to the service, crediting the user accordingly.
+  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not be refunded.
   public func depositFromAllowance(
     self : TokenHandler,
     p : Principal,
@@ -264,6 +275,7 @@ module {
   /// Initiates a withdrawal by transferring tokens to another account.
   /// Returns ICRC1 transaction index and amount of transferred tokens (fee excluded).
   /// At the same time, it reduces the pool credit. Accordingly, amount <= credit should be satisfied.
+  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not be refunded.
   public func withdrawFromPool(
     self : TokenHandler,
     to : ICRC1.Account,
@@ -290,6 +302,7 @@ module {
   /// Initiates a withdrawal by transferring tokens to another account.
   /// Returns ICRC1 transaction index and amount of transferred tokens (fee excluded).
   /// At the same time, it reduces the user's credit. Accordingly, amount <= credit should be satisfied.
+  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not be refunded.
   public func withdrawFromCredit(
     self : TokenHandler,
     p : Principal,
@@ -310,7 +323,24 @@ module {
       expectedFee,
       ctx,
     );
-    ignore assertInvariant(self, ctx);
+    ignore ctx.assertInvariant();
+    ret;
+  };
+
+  /// Settles a consolidation whose outcome was unknown (an #error event was logged and `p` stayed locked).
+  /// `executed` is null if the ledger did not execute the transfer, otherwise the fee it paid.
+  /// Must not be called while calls are in flight for `p`. The safe moment is after the canister was stopped.
+  public func resolveConsolidation(self : TokenHandler, p : Principal, executed : ?Nat, ctx : Types.TokenHandlerContext) : Bool {
+    let ret = self.depositManager.resolve(self.ledger, self.data, self.feeManager, p, executed, ctx);
+    ignore ctx.assertInvariant();
+    ret;
+  };
+
+  /// Settles a withdrawal whose outcome was unknown (an #error event was logged and the amount stayed in `lockedFunds`).
+  /// `p` is null for a withdrawal from the pool.
+  public func resolveWithdrawal(self : TokenHandler, p : ?Principal, to : ICRC1.Account, creditAmount : Nat, withdrawn : Nat, executed : Bool, ctx : Types.TokenHandlerContext) : Bool {
+    let ret = self.withdrawalManager.resolve(self.data, self.creditManager, p, to, creditAmount, withdrawn, executed, ctx);
+    ignore ctx.assertInvariant();
     ret;
   };
 
@@ -318,7 +348,7 @@ module {
     let { totalConsolidated; funds = { deposited } } = self.depositManager.state(self.data);
     let { totalWithdrawn; lockedFunds } = self.withdrawalManager.state();
     let { totalCredited } = self.allowanceManager.state();
-    let assets = deposited + totalConsolidated + totalCredited - lockedFunds - totalWithdrawn : Nat;
+    let assets = (deposited + totalConsolidated + totalCredited) : Int - lockedFunds - totalWithdrawn;
 
     let creditSum = self.data.creditSum();
     let handlerPool = self.data.handlerPoolBalance();

@@ -1,10 +1,12 @@
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
+import Set "mo:core/Set";
 import { type Result } "mo:core/Types";
 
 import { Data; Entry } "Data";
 import FeeManager "FeeManager";
 import ICRC1 "icrc1-api"; // only needed for error types
+import ICRC1Agent "icrc1-agent";
 import ICRC84Helper "icrc84-helper";
 import Types "types";
 
@@ -69,17 +71,13 @@ module {
   ) : async* ?(Nat, Nat) {
     let #ok latestDeposit = await* ICRC84Helper.loadDeposit(icrc84, p, ctx) else return null;
 
-    if (latestDeposit <= feeManager.fee(icrc84)) {
-      return ?(0, 0);
-    };
-
     let prevDeposit = entry.deposit();
     if (latestDeposit < prevDeposit) {
       // `trap` freezes the handler but does not abort execution
       trap("latestDeposit < prevDeposit on notify");
       return null;
     };
-    if (latestDeposit == prevDeposit) return ?(0, 0);
+    if (latestDeposit == prevDeposit or latestDeposit <= feeManager.fee(icrc84)) return ?(0, 0);
     entry.setDeposit(latestDeposit);
 
     let depositInc = latestDeposit - prevDeposit : Nat;
@@ -136,14 +134,47 @@ module {
     let entry = data.entry(p);
     if (not entry.lock()) return null;
 
-    let ret = await* do_notify(self, icrc84, data, feeManager, trap, triggerOnNotifications, p, entry, ctx);
+    // The balance query has no side effects, hence it is always right to release the lock.
+    // `finally` also runs if code after the await traps, including code of the caller that runs in the same message.
+    try {
+      await* do_notify(self, icrc84, data, feeManager, trap, triggerOnNotifications, p, entry, ctx);
+    } finally ignore entry.unlock();
+  };
 
-    assert entry.unlock();
+  /// Bookkeeping for an executed consolidation that paid `fee`. Releases the lock. Must not trap.
+  func settle(
+    self : DepositManager,
+    icrc84 : ICRC84Helper.Ledger,
+    data : Data.Data<Principal>,
+    feeManager : FeeManager.FeeManager,
+    entry : Entry.Entry<Principal>,
+    deposit : Nat,
+    fee : Nat,
+  ) {
+    // If the ledger fee changed while the transfer was underway then the fee reserved
+    // for this deposit has already been changed to the new value.
+    // The transfer itself paid the old fee. The difference goes to the handler pool.
+    let reserved = feeManager.ledgerFee(icrc84);
+    self.totalConsolidated += (if (deposit > fee) deposit - fee else 0);
+    entry.setDeposit(0);
+    feeManager.subtractFee(data, reserved);
+    data.changeHandlerPool(reserved : Int - fee);
+    release(self, entry, deposit);
+  };
 
-    return ret;
+  func logConsolidated(p : Principal, deposit : Nat, fee : Nat, ctx : Types.TokenHandlerContext) {
+    ctx.log(p, #consolidated({ deducted = deposit; credited = deposit - fee; fee }));
+  };
+
+  func release(self : DepositManager, entry : Entry.Entry<Principal>, deposit : Nat) {
+    self.underwayFunds -= Nat.min(deposit, self.underwayFunds);
+    ignore entry.unlock();
   };
 
   /// Attempts to consolidate the funds for a particular principal.
+  /// If the outcome of the transfer is unknown then the entry stays locked and its deposit stays in `underwayFunds`.
+  /// Unlocking it would be wrong: if the transfer was executed then the tracked deposit is too high, a retry fails
+  /// forever and the next notification freezes the handler. See `resolve`.
   func consolidate(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -151,47 +182,73 @@ module {
     feeManager : FeeManager.FeeManager,
     entry : Entry.Entry<Principal>,
     ctx : Types.TokenHandlerContext,
-  ) : async* TransferResponse {
-    // read deposit amount from registry and erase it
-    // we will add it again if the consolidation fails
+  ) : async* ICRC1Agent.TransferResult {
     assert entry.lock();
     let deposit = entry.deposit();
+    let fee = feeManager.ledgerFee(icrc84);
     self.underwayFunds += deposit;
 
-    let fee = feeManager.ledgerFee(icrc84);
-    let consolidated : Nat = deposit - fee;
+    // see WithdrawalManager.withdraw
+    let res : ICRC1Agent.TransferResult = try {
+      await async {
+        let res = await* icrc84.consolidate(entry.key(), deposit, fee, ctx);
+        switch (res) {
+          case (#ok _) settle(self, icrc84, data, feeManager, entry, deposit, fee);
+          case (#err(#CallOutcomeUnknown _)) {};
+          case (#err _) release(self, entry, deposit);
+        };
+        res;
+      };
+    } catch (e) {
+      let failure = ICRC1Agent.classify(e);
+      // the self-call did not run
+      if (failure == #CallIcrc1LedgerError) release(self, entry, deposit);
+      #err(failure);
+    };
 
-    // transfer funds to the main account
-    let res = await* icrc84.consolidate(entry.key(), deposit, ctx);
-
-    // process result
+    icrc84.checkFee(res, ctx);
     switch (res) {
       case (#ok _) {
-        self.totalConsolidated += consolidated;
-        entry.setDeposit(0);
-        // If the ledger fee changed while the transfer was underway then the fee reserved
-        // for this deposit has already been changed to the new value.
-        // The transfer itself paid the old fee. The difference goes to the handler pool.
-        let reserved = feeManager.ledgerFee(icrc84);
-        feeManager.subtractFee(reserved);
-        if (reserved != fee) {
-          data.changeHandlerPool(reserved : Int - fee);
-          ctx.log(entry.key(), #consolidationFeeAdjusted({ reserved; paid = fee }));
-        };
-        ctx.log(entry.key(), #consolidated({ deducted = deposit; credited = consolidated; fee }));
+        logConsolidated(entry.key(), deposit, fee, ctx);
+      };
+      case (#err(#CallOutcomeUnknown message)) {
+        ctx.log(entry.key(), #error("Consolidation outcome unknown: " # debug_show { p = entry.key(); deposit; fee; message }));
       };
       case (#err _) {};
     };
-
-    self.underwayFunds -= deposit;
-
-    assert entry.unlock();
-
     res;
+  };
+
+  /// Settles a consolidation whose outcome was unknown, after an operator looked it up on the ledger.
+  /// `executed` is null if the transfer did not happen, otherwise the fee it paid (see the #error event).
+  /// Must not be called while a call for `p` is still in flight.
+  public func resolve(
+    self : DepositManager,
+    icrc84 : ICRC84Helper.Ledger,
+    data : Data.Data<Principal>,
+    feeManager : FeeManager.FeeManager,
+    p : Principal,
+    executed : ?Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    let ?entry = data.get(p) else return false;
+    let deposit = entry.deposit();
+    if (not entry.locked() or deposit == 0 or deposit > self.underwayFunds) return false;
+    switch (executed) {
+      case (?fee) {
+        if (fee > deposit) return false;
+        settle(self, icrc84, data, feeManager, entry, deposit, fee);
+        logConsolidated(p, deposit, fee, ctx);
+      };
+      case null release(self, entry, deposit);
+    };
+    true;
   };
 
   /// Triggers the processing deposits.
   /// n - desired number of potential consolidations.
+  /// The consolidations run one after the other. Stops if the books do not match any more.
+  /// A deposit that the ledger refuses to transfer is not tried again in the same run, it must not block the others.
   public func trigger(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -200,14 +257,17 @@ module {
     n : Nat,
     ctx : Types.TokenHandlerContext,
   ) : async* () {
+    let refused = Set.empty<Principal>();
     for (_ in Nat.range(0, n)) {
-      let ?entry = data.getMaxEligibleDeposit(feeManager.ledgerFee(icrc84)) else return;
+      if (not ctx.assertInvariant()) return;
+      let ?entry = data.getMaxEligibleDepositExcept(feeManager.ledgerFee(icrc84), func(p) = refused.contains(p)) else return;
 
       let result = await* consolidate(self, icrc84, data, feeManager, entry, ctx);
 
       switch (result) {
-        case (#err(#CallIcrc1LedgerError)) return;
-        case _ {};
+        case (#ok _ or #err(#BadFee _)) {};
+        case (#err(#CallIcrc1LedgerError or #CallOutcomeUnknown _)) return;
+        case (#err _) refused.add(entry.key());
       };
     };
   };

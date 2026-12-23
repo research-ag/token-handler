@@ -240,7 +240,12 @@ do {
   ignore mock_ledger.balance_.stage_unlocked(?20);
   assert (await* handler.notify(user1, ctx)) == ?(20, 20);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 20; depositInc = 20; ledgerFee = 0; surcharge = 0 },
+    #newDeposit {
+      creditInc = 20;
+      depositInc = 20;
+      ledgerFee = 0;
+      surcharge = 0;
+    },
   ]);
 
   ignore mock_ledger.balance_.stage_unlocked(?10);
@@ -271,11 +276,16 @@ do {
   assert (await f) == ?(20, 20);
   assert handler.trackedDeposit(user1) == ?20;
   assert journal.hasEvents([
-    #newDeposit { creditInc = 20; depositInc = 20; ledgerFee = 0; surcharge = 0 },
+    #newDeposit {
+      creditInc = 20;
+      depositInc = 20;
+      ledgerFee = 0;
+      surcharge = 0;
+    },
   ]);
 
   // not available while a consolidation is underway
-  let j = mock_ledger.transfer_.stage(? #Ok 42);
+  let j = mock_ledger.transfer_.stage(?#Ok 42);
   let g = async { await* handler.trigger(1, ctx) };
   await* mock_ledger.transfer_.wait(j, #called);
   assert handler.trackedDeposit(user1) == null;

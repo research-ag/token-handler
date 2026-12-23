@@ -42,8 +42,12 @@ module {
     self.outstandingFees += ledgerFee(self, ledger);
   };
 
-  public func subtractFee(self : FeeManager, fee : Nat) {
-    self.outstandingFees -= fee;
+  /// Must not trap, it runs after a successful consolidation.
+  /// If less than `fee` was reserved then the handler pool pays the difference.
+  public func subtractFee(self : FeeManager, data : Data.Data<Principal>, fee : Nat) {
+    let paid = Nat.min(fee, self.outstandingFees);
+    self.outstandingFees -= paid;
+    data.changeHandlerPool(paid : Int - fee);
   };
 
   public func state(self : FeeManager, ledger : ICRC84Helper.Ledger) : State = {

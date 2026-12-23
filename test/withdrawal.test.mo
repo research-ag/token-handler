@@ -90,6 +90,7 @@ do {
   // increase fee while withdraw is being underway
   // withdraw should fail, fee should be updated
   ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 2 })); // the second call should not be executed
+  ignore mock_ledger.fee_.stage_unlocked(?2); // the handler asks the ledger for its fee
   let f2 = async {
     await* handler.withdrawFromCredit(user1, account, 5, null, ctx);
   };
@@ -98,8 +99,8 @@ do {
 
   assert journal.hasEvents([
     #locked(5),
-    #feeUpdated({ new = 2; old = 1; delta = 0 }),
     #locked(-5),
+    #feeUpdated({ new = 2; old = 1; delta = 0 }),
   ]);
 
   // debit user

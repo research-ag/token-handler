@@ -59,7 +59,29 @@ module {
     } finally self.feeLock := false;
   };
 
-  func checkFee(self : Ledger, res : TransferResult or DrawResult, ctx : Types.TokenHandlerContext) : () {
+  /// Handles a #BadFee error for a transfer whose source or destination was chosen by a user.
+  /// The reported fee is not necessarily the ledger fee. For example, a transfer to the minting account
+  /// has fee 0. Hence we ask the ledger for its fee. Same precondition as `checkFee`.
+  /// Returns true if the tracked fee was right, i.e. the ledger wants a special fee for this transfer.
+  public func refreshFee(self : Ledger, res : TransferResult or DrawResult, usedFee : Nat, ctx : Types.TokenHandlerContext) : async* Bool {
+    switch (res) {
+      case (#err(#BadFee _)) {
+        if (self.fee != usedFee) return false; // was updated in the meantime
+        (await* loadFee(self, ctx)) == ?usedFee;
+      };
+      case _ false;
+    };
+  };
+
+  /// A subaccount that is not 32 bytes long makes the ledger trap when it decodes the call.
+  public func isValidAccount(a : ICRC1.Account) : Bool = switch (a.subaccount) {
+    case (?s) s.size() == 32;
+    case null true;
+  };
+
+  /// Applies the fee reported in a #BadFee error. Only for transfers between accounts of the service. Calls ctx.log and ctx.assertInvariant,
+  /// hence must only be called after the bookkeeping of the transfer has been committed.
+  public func checkFee(self : Ledger, res : TransferResult or DrawResult, ctx : Types.TokenHandlerContext) : () {
     switch (res) {
       case (#err(#BadFee { expected_fee })) {
         setFee(self, expected_fee, ctx);
@@ -80,42 +102,26 @@ module {
     );
   };
 
-  // Amount is the amount to transfer out, amount - fee is received
-  func transfer(self : Ledger, from_subaccount : ?ICRC1.Subaccount, to : ICRC1.Account, amount : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
-    ignore ctx.assertInvariant();
-    assert amount >= self.fee;
-    let res = await* ICRC1Agent.transfer(ctx.api, from_subaccount, to, amount - self.fee, self.fee);
-    checkFee(self, res, ctx);
-    res;
+  // The three functions below only make the ledger call. They do not touch any state and do not call
+  // back into the application. They must run inside a self-call which does the bookkeeping, see `settle`
+  // in the managers. `fee` is passed explicitly because the tracked fee can change before the self-call runs.
+  // They never throw.
+
+  /// Consolidate funds into the main account. `amount - fee` is received.
+  public func consolidate(self : Ledger, p : Principal, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
+    ignore self;
+    await* ICRC1Agent.transfer(ctx.api, ?ICRC84.toSubaccount(p), { owner = ctx.ownPrincipal; subaccount = null }, amount - fee, fee);
   };
 
-  /// Consolidate funds into the main account
-  public func consolidate(self : Ledger, p : Principal, amount : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
-    ignore ctx.assertInvariant();
-    await* transfer(
-      self,
-      ?ICRC84.toSubaccount(p),
-      { owner = ctx.ownPrincipal; subaccount = null },
-      amount,
-      ctx,
-    );
+  /// Send `amount` out from the main account. `amount - fee` is received.
+  public func send(self : Ledger, to : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
+    ignore self;
+    await* ICRC1Agent.transfer(ctx.api, null, to, amount - fee, fee);
   };
 
-  /// Send <amount> out from the main account, <amount> - fee_ will be received
-  public func send(self : Ledger, to : ICRC1.Account, amount : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
-    ignore ctx.assertInvariant();
-    await* transfer(self, null, to, amount, ctx);
-  };
-
-  /// Draw <amount> from an allowance into the main account
-  /// <amount> is the amount including fees subtracted from the allowance
-  /// <amount - fee will be received in the main account
-  public func draw(self : Ledger, p : Principal, from : ICRC1.Account, amount : Nat, ctx : Types.TokenHandlerContext) : async* DrawResult {
-    ignore ctx.assertInvariant();
-    assert amount >= self.fee;
-    let to = { owner = ctx.ownPrincipal; subaccount = null };
-    let res = await* ICRC1Agent.transfer_from(ctx.api, from, to, amount - self.fee, ?ICRC84.toSubaccount(p), self.fee);
-    checkFee(self, res, ctx);
-    res;
+  /// Draw `amount` from an allowance into the main account. `amount - fee` is received.
+  public func draw(self : Ledger, p : Principal, from : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* DrawResult {
+    ignore self;
+    await* ICRC1Agent.transfer_from(ctx.api, from, { owner = ctx.ownPrincipal; subaccount = null }, amount - fee, ?ICRC84.toSubaccount(p), fee);
   };
 };
