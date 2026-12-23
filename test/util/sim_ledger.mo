@@ -1,0 +1,62 @@
+import Map "mo:core/Map";
+import Blob "mo:core/Blob";
+import Principal "mo:core/Principal";
+import Text "mo:core/Text";
+import VarArray "mo:core/VarArray";
+import ICRC84 "mo:icrc-84";
+import ICRC1 "../../src/icrc1-api";
+// Balance-accurate ledger. The single caller is the canister Principal "" .
+// transfer_from applies the DFINITY rule: from == spender needs no allowance.
+
+module {
+  public class Sim(own : Principal, initialFee : Nat) = self {
+    public var feeNow = initialFee;
+    public var openAllowance = false;
+    /// Transfers to this account are burns, their fee is 0.
+    public let minting : ICRC1.Account = {
+      owner = Principal.fromBlob("mint");
+      subaccount = null;
+    };
+    public let bal = Map.empty<Blob, Nat>();
+    let zero = Blob.fromVarArray(VarArray.repeat<Nat8>(0, 32));
+    func k(a : ICRC1.Account) : Blob {
+      let s = switch (a.subaccount) { case (?s) s; case null zero };
+      (debug_show (a.owner, s)).encodeUtf8();
+    };
+    public func get(a : ICRC1.Account) : Nat = switch (bal.get(k(a))) {
+      case (?x) x;
+      case null 0;
+    };
+    public func set(a : ICRC1.Account, n : Nat) { bal.add(k(a), n) };
+    public func mint(a : ICRC1.Account, n : Nat) = set(a, get(a) + n);
+    public func dep(p : Principal) : ICRC1.Account = {
+      owner = own;
+      subaccount = ?ICRC84.toSubaccount(p);
+    };
+    public func main() : ICRC1.Account = { owner = own; subaccount = null };
+    func move(from : ICRC1.Account, to : ICRC1.Account, n : Nat, f : ?Nat) : {
+      #Ok : Nat;
+      #Err : {
+        #BadFee : { expected_fee : Nat };
+        #InsufficientFunds : { balance : Nat };
+      };
+    } {
+      let feeNow = if (k(to) == k(minting)) 0 else self.feeNow;
+      if (f != ?feeNow and f != null) return #Err(#BadFee { expected_fee = feeNow });
+      let b = get(from);
+      if (b < n + feeNow) return #Err(#InsufficientFunds { balance = b });
+      set(from, b - n - feeNow);
+      mint(to, n);
+      #Ok 7;
+    };
+    public shared func fee() : async Nat { feeNow };
+    public shared func balance_of(a : ICRC1.Account) : async Nat { get(a) };
+    public shared func transfer(a : ICRC1.TransferArgs) : async ICRC1.TransferResult {
+      move({ owner = own; subaccount = a.from_subaccount }, a.to, a.amount, a.fee);
+    };
+    public shared func transfer_from(a : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
+      if (not openAllowance and k(a.from) != k({ owner = own; subaccount = a.spender_subaccount })) return #Err(#InsufficientAllowance { allowance = 0 });
+      move(a.from, a.to, a.amount, a.fee);
+    };
+  };
+};
