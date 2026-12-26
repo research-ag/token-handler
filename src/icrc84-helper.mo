@@ -84,7 +84,7 @@ module {
   };
 
   /// Fetches actual deposit for a principal from the ICRC1 ledger.
-  public func loadDeposit(_self : Ledger, p : Principal, ctx : Types.TokenHandlerContext) : async* BalanceResult {
+  public func loadDeposit(p : Principal, ctx : Types.TokenHandlerContext) : async* BalanceResult {
     ignore ctx.assertInvariant();
     await* ICRC1Agent.balance_of(
       ctx.api,
@@ -101,20 +101,17 @@ module {
   // They never throw.
 
   /// Consolidate funds into the main account. `amount - fee` is received.
-  public func consolidate(self : Ledger, p : Principal, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
-    ignore self;
+  public func consolidate(p : Principal, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
     await* ICRC1Agent.transfer(ctx.api, ?ICRC84.toSubaccount(p), { owner = ctx.ownPrincipal; subaccount = null }, amount - fee, fee);
   };
 
   /// Send `amount` out from the main account. `amount - fee` is received.
-  public func send(self : Ledger, to : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
-    ignore self;
+  public func send(to : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
     await* ICRC1Agent.transfer(ctx.api, null, to, amount - fee, fee);
   };
 
   /// Draw `amount` from an allowance into the main account. `amount - fee` is received.
-  public func draw(self : Ledger, p : Principal, from : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* DrawResult {
-    ignore self;
+  public func draw(p : Principal, from : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* DrawResult {
     await* ICRC1Agent.transfer_from(ctx.api, from, { owner = ctx.ownPrincipal; subaccount = null }, amount - fee, ?ICRC84.toSubaccount(p), fee);
   };
 };

@@ -70,27 +70,26 @@ module {
   };
 
   /// The part of `notify` that runs while the entry is locked. See `notify` for the result.
-  /// `trap` freezes the handler.
+  /// `freeze` freezes the handler.
   func do_notify(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
-    trap : (text : Text) -> (),
+    freeze : (text : Text) -> (),
     triggerOnNotifications : Bool,
     p : Principal,
     entry : Entry.Entry<Principal>,
     ctx : Types.TokenHandlerContext,
   ) : async* ?(Nat, Nat) {
     // Everything after this call runs in one message without another `await`: it is booked completely or not at all.
-    let #ok latestDeposit = await* ICRC84Helper.loadDeposit(icrc84, p, ctx) else return null;
+    let #ok latestDeposit = await* ICRC84Helper.loadDeposit(p, ctx) else return null;
 
     let prevDeposit = entry.deposit();
     // Only a consolidation takes tokens out of a deposit account, and it needs the lock that this function holds.
     // Hence a lower balance means that something is seriously wrong.
     if (latestDeposit < prevDeposit) {
-      // `trap` freezes the handler but does not abort execution
-      trap("latestDeposit < prevDeposit on notify");
+      freeze("latestDeposit < prevDeposit on notify");
       return null;
     };
     if (latestDeposit == prevDeposit or latestDeposit <= feeManager.fee(icrc84)) return ?(0, 0);
@@ -106,7 +105,7 @@ module {
 
     if (prevDeposit == 0) {
       let surcharge = feeManager.surcharge;
-      let ledgerFee = feeManager.ledgerFee(icrc84);
+      let ledgerFee = icrc84.fee();
       feeManager.addFee(icrc84);
       data.changeHandlerPool(surcharge);
       ctx.log(
@@ -145,7 +144,7 @@ module {
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
-    trap : (text : Text) -> (),
+    freeze : (text : Text) -> (),
     triggerOnNotifications : Bool,
     p : Principal,
     ctx : Types.TokenHandlerContext,
@@ -157,7 +156,7 @@ module {
     // The balance query has no side effects, hence it is always right to release the lock.
     // `finally` also runs if code after the await traps, including code of the caller that runs in the same message.
     try {
-      await* do_notify(self, icrc84, data, feeManager, trap, triggerOnNotifications, p, entry, ctx);
+      await* do_notify(self, icrc84, data, feeManager, freeze, triggerOnNotifications, p, entry, ctx);
     } finally ignore entry.unlock();
   };
 
@@ -174,7 +173,7 @@ module {
     // If the ledger fee changed while the transfer was underway then the fee reserved
     // for this deposit has already been changed to the new value.
     // The transfer itself paid the old fee. The difference goes to the handler pool.
-    let reserved = feeManager.ledgerFee(icrc84);
+    let reserved = icrc84.fee();
     self.totalConsolidated += (if (deposit > fee) deposit - fee else 0);
     entry.setDeposit(0);
     feeManager.subtractFee(data, reserved);
@@ -208,13 +207,13 @@ module {
   ) : async* ICRC1Agent.TransferResult {
     assert entry.lock(); // cannot fail, `trigger` selects an unlocked entry in the same message
     let deposit = entry.deposit();
-    let fee = feeManager.ledgerFee(icrc84);
+    let fee = icrc84.fee();
     self.underwayFunds += deposit;
     let p = entry.key();
 
     await* Transfer.run<ICRC1.TransferError, ICRC1Agent.TransferResult>(
       func() : async* ICRC1Agent.TransferResult {
-        await* icrc84.consolidate(p, deposit, fee, ctx);
+        await* ICRC84Helper.consolidate(p, deposit, fee, ctx);
       },
       func(outcome) = switch outcome {
         case (#executed) settle(self, icrc84, data, feeManager, entry, deposit, fee);
@@ -275,7 +274,7 @@ module {
     let refused = Set.empty<Principal>();
     for (_ in Nat.range(0, n)) {
       if (not ctx.assertInvariant()) return; // checked in each round, the previous transfer has changed the books
-      let ?entry = data.getMaxEligibleDepositExcept(feeManager.ledgerFee(icrc84), func(p) = refused.contains(p)) else return;
+      let ?entry = data.getMaxEligibleDepositExcept(icrc84.fee(), func(p) = refused.contains(p)) else return;
 
       let result = await* consolidate(self, icrc84, data, feeManager, entry, ctx);
 

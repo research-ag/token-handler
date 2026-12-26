@@ -84,7 +84,7 @@ module {
   ) : async* WithdrawResponse {
     // a withdrawal from the pool pays no surcharge. Read before the call, the fees can change during it.
     let surcharge = if (p == null) 0 else feeManager.surcharge;
-    let ledgerFee = feeManager.ledgerFee(icrc84);
+    let ledgerFee = icrc84.fee();
     let fee = ledgerFee + surcharge;
     switch (userExpectedFee) {
       case null {};
@@ -107,7 +107,7 @@ module {
 
     await* Transfer.run<ICRC1.TransferError, WithdrawResponse>(
       func() : async* ICRC1Agent.TransferResult {
-        await* icrc84.send(to, withdrawn, ledgerFee, ctx);
+        await* ICRC84Helper.send(to, withdrawn, ledgerFee, ctx);
       },
       func(outcome) = switch outcome {
         case (#executed) settle(self, data, withdrawal);
@@ -141,7 +141,7 @@ module {
             if (await* icrc84.refreshFee(ledgerFee, ctx)) {
               return #err(#GenericError { error_code = 0; message = "the ledger requires fee " # debug_show expected_fee # " for this destination" });
             };
-            #err(#BadFee { expected_fee = feeManager.ledgerFee(icrc84) + (if (p == null) 0 else feeManager.surcharge) });
+            #err(#BadFee { expected_fee = icrc84.fee() + (if (p == null) 0 else feeManager.surcharge) });
           };
           case (#refused error) { log(withdrawal, false, ctx); #err(error) };
         };
@@ -149,10 +149,10 @@ module {
     );
   };
 
-  /// The principal for events of a withdrawal. It is empty for the pool.
+  /// The principal for events of a withdrawal. See `Types.noUser` for the pool.
   func logPrincipal(p : ?Principal) : Principal = switch p {
     case (?user) user;
-    case null Principal.fromBlob("");
+    case null Types.noUser();
   };
 
   /// Logs the end of a withdrawal.

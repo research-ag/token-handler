@@ -387,22 +387,22 @@ Locked users and withdrawals are taken over in the same way as from version 0.0.
 
 ## Implementation
 
-| Module              | Description                                                                                           |
-| ------------------- | ----------------------------------------------------------------------------------------------------- |
-| lib                 | Public functions, invariant check, freezing                                                           |
-| TokenHandlerContext | Connects a handler with its ledger and the log of the application                                     |
-| Migration           | Converts stable data of older versions                                                                |
-| types               | State and event types                                                                                 |
-| DepositManager      | Notifications and consolidation                                                                       |
-| AllowanceManager    | Deposits via an allowance                                                                             |
-| WithdrawalManager   | Withdrawals                                                                                           |
-| CreditManager       | Pool and credit changes                                                                               |
-| FeeManager          | Surcharge and the ledger fees reserved for queued deposits                                            |
-| Data                | Registry with credit, deposit and lock of each user                                                   |
-| icrc84-helper       | Tracks the ledger fee, amounts include the fee, deposit accounts are given by principal               |
-| Transfer            | Runs one transfer so that its bookkeeping cannot get lost, classifies failed calls                    |
-| icrc1-agent         | Ledger calls that never throw                                                                         |
-| icrc1-api           | Types of an ICRC-1 and ICRC-2 ledger                                                                  |
+| Module              | Description                                                                             |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| lib                 | Public functions, invariant check, freezing                                             |
+| TokenHandlerContext | Connects a handler with its ledger and the log of the application                       |
+| Migration           | Converts stable data of older versions                                                  |
+| types               | State and event types                                                                   |
+| DepositManager      | Notifications and consolidation                                                         |
+| AllowanceManager    | Deposits via an allowance                                                               |
+| WithdrawalManager   | Withdrawals                                                                             |
+| CreditManager       | Pool and credit changes                                                                 |
+| FeeManager          | Surcharge and the ledger fees reserved for queued deposits                              |
+| Data                | Registry with credit, deposit and lock of each user                                     |
+| icrc84-helper       | Tracks the ledger fee, amounts include the fee, deposit accounts are given by principal |
+| Transfer            | Runs one transfer so that its bookkeeping cannot get lost, classifies failed calls      |
+| icrc1-agent         | Ledger calls that never throw                                                           |
+| icrc1-api           | Types of an ICRC-1 and ICRC-2 ledger                                                    |
 
 Main dependencies (`types` and `icrc1-api` are used by most modules and left out):
 

@@ -76,7 +76,7 @@ module {
       case (?f) if (f != fee) return #err(#BadFee { expected_fee = fee });
     };
 
-    let ledgerFee = feeManager.ledgerFee(icrc84);
+    let ledgerFee = icrc84.fee();
     ignore ctx.assertInvariant();
 
     let id = self.nextId;
@@ -91,7 +91,7 @@ module {
     // Nothing is booked before the call: if the outcome is unknown then the books do not contain the transfer.
     await* Transfer.run<ICRC1.TransferFromError, DepositFromAllowanceResponse>(
       func() : async* ICRC1Agent.TransferFromResult {
-        await* icrc84.draw(p, source, creditAmount + fee, ledgerFee, ctx);
+        await* ICRC84Helper.draw(p, source, creditAmount + fee, ledgerFee, ctx);
       },
       func(outcome) = if (outcome == #executed) settle(self, data, deposit),
       func() = self.unresolved.add(id, deposit),

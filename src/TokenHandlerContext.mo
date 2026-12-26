@@ -19,7 +19,6 @@ module {
       assertInvariant = func() : Bool = handler.assertInvariant(ctx);
       onFeeChanged = func(oldFee : Nat, newFee : Nat) = handler.onFeeChanged(oldFee : Nat, newFee : Nat, ctx);
       log = log;
-      var isFrozen_ = false;
     };
     return ctx;
   };

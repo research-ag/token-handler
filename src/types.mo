@@ -1,4 +1,5 @@
 import Map "mo:core/Map";
+import Principal "mo:core/Principal";
 import Set "mo:core/Set";
 
 import { Data } "Data";
@@ -199,6 +200,9 @@ module {
     /// Moved from the user to the pool.
     #debited : Nat;
   };
+
+  /// The principal of events that do not belong to a user.
+  public func noUser() : Principal = Principal.fromBlob("");
 
   /// All events that are passed to the log function of the context.
   public type LogEvent = DepositManagerLogEvent or AllowanceManagerLogEvent or WithdrawalManagerLogEvent or CreditManagerLogEvent or FeeManagerLogEvent or {

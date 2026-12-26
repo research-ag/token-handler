@@ -47,12 +47,10 @@ module {
       // `inside` tells whether the registry contains `value`. An entry for an unknown key starts outside.
       let empty = self.value.lock == false and self.value.credit == 0 and self.value.deposit == 0;
       if (self.inside and empty) {
-        self.state.lookupCount_ += 1;
         self.state.size_ -= 1;
         self.inside := false;
         self.state.tree.remove(compare, self.key_);
       } else if (not self.inside and not empty) {
-        self.state.lookupCount_ += 1;
         self.state.size_ += 1;
         self.inside := true;
         self.state.tree.add(compare, self.key_, self.value);
@@ -133,7 +131,7 @@ module {
       var depositsTree : Map.Map<(deposit : Nat, key : K), Value>;
       /// The handler credit: surcharges minus corrections of fees. It can be negative.
       var handlerPool : Int;
-      /// Number of tree accesses, see `lookupCount`.
+      /// Not used any more. It stays because removing it would change the stable data.
       var lookupCount_ : Nat;
       /// Number of keys in `tree`.
       var size_ : Nat;
@@ -181,7 +179,6 @@ module {
 
     /// Returns the entry for `key` when it is present in the registry, `null` otherwise.
     public func get<K>(self : Data<K>, compare : (implicit : (K, K) -> Order.Order), key : K) : ?Entry.Entry<K> {
-      self.lookupCount_ += 1;
       let value = self.tree.get(compare, key);
       switch (value) {
         case (?v) ?{ var inside = true; key_ = key; value = v; state = self };
@@ -192,7 +189,6 @@ module {
     /// Returns the entry for `key`. If it is not present then the entry is detached,
     /// it is added to the registry once it is locked or has a credit or deposit.
     public func entry<K>(self : Data<K>, compare : (implicit : (K, K) -> Order.Order), key : K) : Entry.Entry<K> {
-      self.lookupCount_ += 1;
       let value = self.tree.get(compare, key);
       switch (value) {
         case (?v) ({ var inside = true; key_ = key; value = v; state = self });
@@ -204,9 +200,6 @@ module {
         });
       };
     };
-
-    /// Returns how often the tree was accessed. Only for statistics.
-    public func lookupCount<K>(self : Data<K>) : Nat = self.lookupCount_;
 
     /// Returns the number of keys in the registry.
     public func size<K>(self : Data<K>) : Nat = self.size_;
@@ -237,9 +230,6 @@ module {
       self.unusable_deposit.correct := correct;
       return correct;
     };
-
-    /// Returns the largest unlocked deposit above `threshold`.
-    public func getMaxEligibleDeposit<K>(self : Data<K>, threshold : Nat) : ?Entry.Entry<K> = getMaxEligibleDepositExcept(self, threshold, func(_) = false);
 
     /// Returns the largest unlocked deposit above `threshold` whose key is not skipped.
     public func getMaxEligibleDepositExcept<K>(self : Data<K>, threshold : Nat, skip : K -> Bool) : ?Entry.Entry<K> {

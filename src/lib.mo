@@ -135,13 +135,13 @@ module {
 
   /// Pauses notifications: `notify` returns null. Traps if the handler is frozen.
   public func pauseNotifications(self : TokenHandler) {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+    requireNotFrozen(self);
     self.depositManager.pause(true);
   };
 
   /// Unpauses notifications. Traps if the handler is frozen.
   public func unpauseNotifications(self : TokenHandler) {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+    requireNotFrozen(self);
     self.depositManager.pause(false);
   };
 
@@ -165,8 +165,13 @@ module {
     ctx.log(self.ownPrincipal, #error(errorText));
   };
 
+  /// Traps if the handler is frozen.
+  func requireNotFrozen(self : TokenHandler) {
+    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+  };
+
   /// Returns the ledger fee.
-  public func ledgerFee(self : TokenHandler) : Nat = self.feeManager.ledgerFee(self.ledger);
+  public func ledgerFee(self : TokenHandler) : Nat = self.ledger.fee();
 
   /// Returns the current surcharge amount.
   public func surcharge(self : TokenHandler) : Nat = self.feeManager.surcharge;
@@ -183,7 +188,7 @@ module {
   /// Returns the new fee, or `null` if fetching is already in progress or the ledger call failed.
   /// Traps if the handler is frozen.
   public func fetchFee(self : TokenHandler, ctx : Types.TokenHandlerContext) : async* ?Nat {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+    requireNotFrozen(self);
     let ret = await* self.ledger.loadFee(ctx);
     ignore ctx.assertInvariant();
     ret;
@@ -243,7 +248,7 @@ module {
   /// Moves amount from the pool to P’s credit.
   /// Returns `false` if the pool balance is insufficient.
   public func creditUser(self : TokenHandler, p : Principal, amount : Nat, ctx : Types.TokenHandlerContext) : Bool {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+    requireNotFrozen(self);
     let ret = self.creditManager.creditUser(self.data, p, amount, ctx);
     ignore ctx.assertInvariant();
     ret;
@@ -252,7 +257,7 @@ module {
   /// Moves amount from P’s credit to the pool.
   /// Returns `false` if P’s credit is insufficient.
   public func debitUser(self : TokenHandler, p : Principal, amount : Nat, ctx : Types.TokenHandlerContext) : Bool {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+    requireNotFrozen(self);
     let ret = self.creditManager.debitUser(self.data, p, amount, ctx);
     ignore ctx.assertInvariant();
     ret;
@@ -289,7 +294,7 @@ module {
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
   ) : async* AllowanceManager.DepositFromAllowanceResponse {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+    requireNotFrozen(self);
     let ret = await* self.allowanceManager.depositFromAllowance(
       self.ledger,
       self.data,
@@ -330,20 +335,7 @@ module {
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
   ) : async* WithdrawalManager.WithdrawResponse {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
-    let ret = await* self.withdrawalManager.withdraw(
-      self.ledger,
-      self.data,
-      self.creditManager,
-      self.feeManager,
-      null,
-      to,
-      amount,
-      expectedFee,
-      ctx,
-    );
-    ignore ctx.assertInvariant();
-    ret;
+    await* withdraw(self, null, to, amount, expectedFee, ctx);
   };
 
   /// Initiates a withdrawal by transferring tokens to another account.
@@ -358,13 +350,25 @@ module {
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
   ) : async* WithdrawalManager.WithdrawResponse {
-    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+    await* withdraw(self, ?p, to, creditAmount, expectedFee, ctx);
+  };
+
+  /// Withdraws from the credit of `p`, or from the pool if `p` is null.
+  func withdraw(
+    self : TokenHandler,
+    p : ?Principal,
+    to : ICRC1.Account,
+    creditAmount : Nat,
+    expectedFee : ?Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* WithdrawalManager.WithdrawResponse {
+    requireNotFrozen(self);
     let ret = await* self.withdrawalManager.withdraw(
       self.ledger,
       self.data,
       self.creditManager,
       self.feeManager,
-      ?p,
+      p,
       to,
       creditAmount,
       expectedFee,
