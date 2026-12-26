@@ -75,7 +75,7 @@ do {
   // withdraw from credit (amount <= fee)
   // We are not staging a transfer_ response.
   // By doing so we assert that no call to transfer_ will happen.
-  // Because of it did then we would get a pop from queue error.
+  // If it did then we would get a pop from queue error.
   assert (await* handler.withdrawFromCredit(user1, account, 3, null, ctx)) == #err(#TooLowQuantity);
   assert handler.userCredit(user1) == 10; // not changed
   assert state() == (0, 14, 0); // state unchanged
@@ -87,9 +87,9 @@ do {
   assert state() == (0, 14, 0); // state unchanged
   assert journal.hasEvents([]);
 
-  // increase fee while withdraw is being underway
+  // increase fee while withdraw is underway
   // withdraw should fail, fee should be updated
-  ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 2 })); // the second call should not be executed
+  ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 2 }));
   ignore mock_ledger.fee_.stage_unlocked(?2); // the handler asks the ledger for its fee
   let f2 = async {
     await* handler.withdrawFromCredit(user1, account, 5, null, ctx);

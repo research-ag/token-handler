@@ -27,7 +27,7 @@ do {
   ]);
 
   // Change fee while notify is underway with locked 0-deposit.
-  // 0-deposits can be temporarily being stored in deposit registry because of being locked with #notify.
+  // 0-deposits can be stored in the registry temporarily because notify locks them.
   // Deposit registry recalculation is triggered and credits related to 0-deposits should not be corrected there.
 
   // scenario 1: increase fee
@@ -54,8 +54,8 @@ do {
   ]);
   mock_ledger.balance_.release(i2); // let notify return
   assert (await f2) == ?(5, 1);
-  assert state() == (5, 0, 1); // state unchanged because deposit has not changed
-  assert handler.userCredit(user1) == 1; // credit should not be corrected
+  assert state() == (5, 0, 1); // the deposit is above the new fee, it is detected
+  assert handler.userCredit(user1) == 1; // credited with the new fee
   assert journal.hasEvents([
     #newDeposit({ creditInc = 1; depositInc = 5; ledgerFee = 2; surcharge = 2 })
   ]);
@@ -167,7 +167,7 @@ do {
   assert handler.userCredit(user1) == 0;
 
   // credit user
-  // case: pool credit <= amount
+  // case: pool credit >= amount
   assert (handler.creditUser(user1, 1, ctx)) == true;
   assert journal.hasEvents([#credited(1)]);
   assert handler.poolCredit() == 0;

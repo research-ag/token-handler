@@ -65,7 +65,7 @@ do {
 
   // increase fee while deposit is being consolidated (explicitly)
   // scenario 1: old_ledger_fee < deposit <= new_ledger_fee
-  // consolidation should fail and credit should be reset
+  // consolidation should fail, the credit should not change
 
   assert handler.debitUser(user1, 12, ctx);
   assert journal.hasEvents([
@@ -89,7 +89,7 @@ do {
 
   // increase fee while deposit is being consolidated (explicitly)
   // scenario 2: old_fee < new_fee < deposit
-  // consolidation should fail and deposit should be adjusted with new fee
+  // consolidation should fail, deposit and credit should not change
   ignore mock_ledger.fee_.stage_unlocked(?5);
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
@@ -105,7 +105,7 @@ do {
     #feeUpdated({ new = 6; old = 5; delta = 1 }),
   ]);
   await f2;
-  assert state() == (20, 0, 1); // consolidation failed with updated deposit scheduled
+  assert state() == (20, 0, 1); // consolidation failed, deposit unchanged
   assert handler.userCredit(user1) == 3; // credit has not been corrected
   assert journal.hasEvents([]);
 
@@ -151,7 +151,6 @@ do {
 
   // notify with balance > fee
   ignore mock_ledger.balance_.stage_unlocked(?8);
-  // TODO try with null
   let i = mock_ledger.transfer_.stage_unlocked(?#Ok 42);
   assert (await* handler.notify(user1, ctx)) == ?(8, 1);
   assert state() == (8, 0, 1);
@@ -159,8 +158,7 @@ do {
     #newDeposit({ creditInc = 1; depositInc = 8; ledgerFee = 5; surcharge = 2 }),
   ]);
 
-  // Wait for consolidation
-  // Wait for transfer() response to be ready
+  // Wait until the ledger has responded
   await* mock_ledger.transfer_.wait(i, #responded);
 
   assert state() == (0, 3, 0); // consolidation successful

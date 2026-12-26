@@ -8,16 +8,16 @@ import ICRC1 "icrc1-api";
 /// It wraps the ICRC1 ledger API calls in try-catch blocks
 /// and translates all async call errors into Error variants.
 /// The purpose is that higher level code does not have to deal with try-catch blocks.
-/// Higher level code can make calls to `async*` function that are guaranteed to never throw.
+/// Higher level code can make calls to `async*` functions that are guaranteed to never throw.
 ///
 /// The module also tries to simplify making the calls.
 /// It reduces generality by not allowing `memo` and `created_at_time` to be set.
 /// They are always set to `null`.
-/// It does not require the `fee` argument to be passed with every call.
-/// Instead, `setFee()` can be called once and the provided fee value is then automatically passed along with every call made.
+/// The `fee` argument is always required and passed on to the ledger.
 ///
-/// This module does not parse nor interpret any errors returned from calls.
-/// In particular, it does not try to be smart about fees and does not try to auto-detect the ledger fee.
+/// Errors returned by the ledger are passed on unchanged.
+/// If the call itself fails then `classify` decides whether the ledger can have executed the transfer.
+/// This module does not try to be smart about fees and does not try to auto-detect the ledger fee.
 /// It does not deal with race conditions and concurrency issues between ledger calls.
 ///
 /// This module is general-purpose. It is not specific to the TokenHandler.
@@ -44,8 +44,10 @@ module {
     #CallOutcomeUnknown(m);
   };
 
+  /// Error of an `icrc1_transfer` call.
   public type TransferError = ICRC1.TransferError or CallFailure;
 
+  /// Error of an `icrc2_transfer_from` call.
   public type TransferFromError = ICRC1.TransferFromError or CallFailure;
 
   public type TransferResult = R.Result<Nat, TransferError>;
@@ -56,6 +58,7 @@ module {
 
   public type FeeResult = R.Result<Nat, { #CallIcrc1LedgerError }>;
 
+  /// Reads the fee from the ledger.
   public func fetchFee(api : ICRC1.API) : async* FeeResult {
     try {
       #ok(await api.fee());
@@ -64,6 +67,7 @@ module {
     };
   };
 
+  /// Reads the balance of an account.
   public func balance_of(api : ICRC1.API, a : ICRC1.Account) : async* BalanceResult {
     try {
       #ok(await api.balance_of(a));
@@ -72,6 +76,7 @@ module {
     };
   };
 
+  /// Transfers `amount` from a subaccount of the canister. `to` receives `amount`, the fee is charged on top.
   public func transfer(
     api : ICRC1.API,
     from_subaccount : ?ICRC1.Subaccount,
@@ -94,6 +99,8 @@ module {
     };
   };
 
+  /// Transfers `amount` with an allowance. `to` receives `amount`, the fee is charged on top.
+  /// `spender` is the subaccount of the canister that the allowance was given to.
   public func transfer_from(
     api : ICRC1.API,
     from : ICRC1.Account,

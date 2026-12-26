@@ -3,15 +3,15 @@ import Principal "mo:core/Principal";
 /// This module first provides all types required to interact with an ICRC1 ledger.
 /// In particular, all argument types and response types.
 ///
-/// It furthermore defines the actor type of an ICRC1 ledger (`LedgerActor`).
+/// It furthermore defines the actor type of an ICRC1 ledger (`Service`).
 /// With it a ledger actor can be created as follows:
 ///
 /// ```
-/// actor ("ryjl3-tyaaa-aaaaa-aaaba-cai") : ICRC1.LedgerActor;
+/// actor ("ryjl3-tyaaa-aaaaa-aaaba-cai") : ICRC1.Service;
 /// ```
 ///
-/// Finally it defines a type `LedgerAPI` that abstract the ledger's API from the actor.
-/// It is record of shared functions.
+/// Finally it defines a type `API` that abstracts the ledger's API from the actor.
+/// It is a record of shared functions.
 /// This type is useful to pass the ledger's API around without having to pass around the actor.
 /// It is also useful for testing purposes because one can easily mock the ledger's API without having to create an actor.
 ///
@@ -74,7 +74,7 @@ module ICRC1 {
 
   // Note: The functions icrc1_fee and icrc1_balance_of in the type below are actually query functions.
   // However, for an inter-canister call it makes no difference if we declare them as query or not.
-  // If we don't declare them as query then this gives us more flexbility for testing.
+  // If we don't declare them as query then this gives us more flexibility for testing.
   public type Service = actor {
     icrc1_fee : () -> async Nat;
     icrc1_balance_of : Account -> async Nat;

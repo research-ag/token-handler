@@ -14,6 +14,7 @@
 - `trackedDeposit` returns `null` only while the principal is locked
 - `depositFromAllowance` returns the allowance fee (including surcharge) in `#BadFee`
 - `state()` includes allowance deposits in the consolidated balance
+- Rewrite the README and complete the API comments
 - Fix traps in `state()`, in the invariant check and after a fee change during a consolidation
 - Bump `core` to `2.6.2` and `icrc-84` to `0.1.4`; dev-dependency `async-test` to `0.1.0`
 - CI: build the example with the mops toolchain moc instead of dfx 0.23

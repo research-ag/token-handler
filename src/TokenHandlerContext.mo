@@ -2,9 +2,11 @@ import ICRC1 "icrc1-api";
 import Types "types";
 import TokenHandler "lib";
 
-// A transient type for TokenHandler callbacks, shared functions, API
+/// The context connects a `TokenHandler` with its ledger and with the log of the application.
+/// It contains functions, hence it is not stable and must be created again after an upgrade.
 module {
 
+  /// Creates the context for `handler`. `log` is called for every event.
   public func new(
     handler : TokenHandler.TokenHandler,
     ledgerApi : ICRC1.API,

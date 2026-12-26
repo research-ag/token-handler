@@ -15,8 +15,8 @@ import TokenHandlerContext "mo:token-handler/TokenHandlerContext";
 import Types "mo:token-handler/types";
 
 actor class Example() = self {
-  // ensure compliance to ICRC84 standart.
-  // actor won't compile in case of type mismatch here
+  // Ensure compliance with the ICRC-84 standard.
+  // The actor does not compile if the types do not match.
   transient let _ : ICRC84.ICRC84 = self;
 
   type AssetInfo = {

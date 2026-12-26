@@ -16,6 +16,7 @@ module {
     compare(k1, k2);
   };
 
+  /// Access to the lock, credit and deposit of one key.
   public module Entry {
     public type Entry<K> = {
       var inside : Bool;
@@ -43,6 +44,7 @@ module {
 
     public func locked<K>(self : Entry<K>) : Bool = self.value.lock;
 
+    /// Returns false if the entry is already locked.
     public func lock<K>(self : Entry<K>, compare : (implicit : (K, K) -> Order.Order)) : Bool {
       if (self.value.lock) return false;
       self.value.lock := true;
@@ -51,6 +53,7 @@ module {
       true;
     };
 
+    /// Returns false if the entry is not locked.
     public func unlock<K>(self : Entry<K>, compare : (implicit : (K, K) -> Order.Order)) : Bool {
       if (not self.value.lock) return false;
       self.value.lock := false;
@@ -61,6 +64,7 @@ module {
 
     public func credit<K>(self : Entry<K>) : Nat = self.value.credit;
 
+    /// Returns false and changes nothing if the credit would become negative.
     public func changeCredit<K>(self : Entry<K>, compare : (implicit : (K, K) -> Order.Order), add : Int) : Bool {
       let sum = self.value.credit + add;
       if (sum < 0) return false;
@@ -93,6 +97,8 @@ module {
     };
   };
 
+  /// Registry of all keys with a credit, a deposit or a lock.
+  /// `depositsTree` contains the keys with a deposit, sorted by amount.
   public module Data {
     public type Data<K> = {
       var tree : Map.Map<K, Value>;
@@ -126,7 +132,7 @@ module {
       };
     };
 
-    /// Retrieves the total credited funds in the pool.
+    /// Returns the handler credit. It can be negative.
     public func handlerPoolBalance<K>(self : Data<K>) : Int = self.handlerPool;
 
     public func changeHandlerPool<K>(self : Data<K>, amount : Int) {
@@ -143,7 +149,8 @@ module {
       };
     };
 
-    /// Returns the entry for `key`, creating a fresh detached entry when it is not present.
+    /// Returns the entry for `key`. If it is not present then the entry is detached,
+    /// it is added to the registry once it is locked or has a credit or deposit.
     public func entry<K>(self : Data<K>, compare : (implicit : (K, K) -> Order.Order), key : K) : Entry.Entry<K> {
       self.lookupCount_ += 1;
       let value = self.tree.get(compare, key);
@@ -182,6 +189,7 @@ module {
       return correct;
     };
 
+    /// Returns the largest unlocked deposit above `threshold`.
     public func getMaxEligibleDeposit<K>(self : Data<K>, threshold : Nat) : ?Entry.Entry<K> = getMaxEligibleDepositExcept(self, threshold, func(_) = false);
 
     /// Returns the largest unlocked deposit above `threshold` whose key is not skipped.
@@ -201,6 +209,8 @@ module {
 
     public func thresholdChanged<K>(self : Data<K>, newThreshold : Nat) = ignore updateUnusableDeposit(self, newThreshold);
 
+    /// Returns the sum of the deposits that are large enough to consolidate.
+    /// `correct` is false if the value can be outdated.
     public func usableDeposit<K>(self : Data<K>) : (deposit : Int, correct : Bool) = (
       self.deposit_sum : Int - self.unusable_deposit.sum : Int,
       self.unusable_deposit.correct,

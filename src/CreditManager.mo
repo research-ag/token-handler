@@ -16,8 +16,7 @@ module {
 
   public func poolBalance(self : CreditManager) : Nat = self.pool;
 
-  // The creditUser/debitUser functions transfer credit from the
-  // user to/from the pool.
+  /// Moves credit from the pool to the user. Returns false if the pool is too small.
   public func creditUser(
     self : CreditManager,
     data : Data.Data<Principal>,
@@ -34,6 +33,7 @@ module {
     true;
   };
 
+  /// Moves credit from the user to the pool. Returns false if the user's credit is too small.
   public func debitUser(
     self : CreditManager,
     data : Data.Data<Principal>,
@@ -49,19 +49,19 @@ module {
     true;
   };
 
-  // Burn credit from a user or the pool
-  // This is called on withdrawals
-  // A check is performed, balances can not go negative
+  /// Removes credit from a user for a withdrawal. Returns false if the credit is too small.
   public func burn(self : CreditManager, data : Data.Data<Principal>, p : Principal, amount : Nat) : Bool {
     ignore self;
     if (not data.entry(p).changeCredit(-amount)) return false;
     true;
   };
 
+  /// Returns credit to the pool after a withdrawal that was not executed.
   public func changePool(self : CreditManager, amount : Nat) {
     self.pool += amount;
   };
 
+  /// Removes credit from the pool for a withdrawal. Returns false if the pool is too small.
   public func burnPool(self : CreditManager, amount : Nat) : Bool {
     if (amount > self.pool) return false;
     self.pool -= amount;

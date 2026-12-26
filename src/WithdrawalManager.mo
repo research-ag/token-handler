@@ -42,9 +42,10 @@ module {
   };
 
   /// Initiates a withdrawal by transferring tokens to another account.
-  /// Returns ICRC1 transaction index and amount of transferred tokens (fee excluded).
-  /// creditAmount = amount of credit being deducted
-  /// amount of tokens that the `to` account receives = creditAmount - userExpectedFee
+  /// Returns the transaction index and the amount that `to` received.
+  /// p = the user whose credit is used, or null for a withdrawal from the pool
+  /// creditAmount = the amount of credit that is deducted. `to` receives this amount minus the fee.
+  /// userExpectedFee = if not null then the withdrawal is only made if the fee has this value
   ///
   /// #err means that nothing was transferred and the credit was returned.
   /// Throws if the outcome of the transfer is unknown. In that case the credit is NOT returned, `creditAmount` stays

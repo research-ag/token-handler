@@ -32,9 +32,9 @@ module {
   };
 
   /// Transfers the specified amount from the user's allowance to the service, crediting the user accordingly.
-  /// This method allows a user to deposit tokens by setting up an allowance on their account with the service
-  /// principal as the spender and then calling this method to transfer the allowed tokens.
-  /// `amount` = credit-side amount.
+  /// Before the call, the owner of `source` must approve an allowance. The spender is not the main account of the
+  /// service, it is the account with the principal of the service and the subaccount `toSubaccount(p)`.
+  /// `creditAmount` is the credit that `p` receives. `source` pays this amount plus the fee.
   ///
   /// #err means that nothing was drawn.
   /// Throws if the outcome is unknown. In that case nothing is credited and an #error event is logged.

@@ -5,7 +5,7 @@ import { type Result } "mo:core/Types";
 
 import { Data; Entry } "Data";
 import FeeManager "FeeManager";
-import ICRC1 "icrc1-api"; // only needed for error types
+import ICRC1 "icrc1-api";
 import ICRC1Agent "icrc1-agent";
 import ICRC84Helper "icrc84-helper";
 import Types "types";
@@ -112,14 +112,16 @@ module {
     return ?(depositInc, creditInc);
   };
 
-  /// Notifies of a deposit and schedules consolidation process.
-  /// Returns the newly detected deposit if successful.
+  /// Checks the deposit account of `p` on the ledger and credits a new deposit.
+  /// Schedules a consolidation if `triggerOnNotifications` is set.
+  /// Returns the increases of the deposit and of the credit. They are 0 if there is no new deposit or if it is not
+  /// larger than the fee.
   /// Returns null if:
   /// - the lock cannot be obtained
   /// - the ledger could not be called
   /// - notifications are paused entirely
   /// - the deposit balance decreased (the handler is frozen in this case)
-  /// This function never throws.
+  /// Errors of the ledger call are not thrown.
   public func notify(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -245,9 +247,8 @@ module {
     true;
   };
 
-  /// Triggers the processing deposits.
-  /// n - desired number of potential consolidations.
-  /// The consolidations run one after the other. Stops if the books do not match any more.
+  /// Makes up to `n` consolidation attempts, the largest deposits first.
+  /// They run one after the other. Stops if a ledger call fails or if the books do not match any more.
   /// A deposit that the ledger refuses to transfer is not tried again in the same run, it must not block the others.
   public func trigger(
     self : DepositManager,

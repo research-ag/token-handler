@@ -3,7 +3,7 @@ core = "2.6.2"
 icrc-84 = "0.1.4"
 token-handler = "../"
 # Replace with:
-# token-handler = "0.0.4"
+# token-handler = "0.1.0"
 
 [toolchain]
 moc = "2.3.1"

@@ -26,6 +26,7 @@ module {
     self;
   };
 
+  /// The fee for users: ledger fee plus surcharge.
   public func fee(self : FeeManager, ledger : ICRC84Helper.Ledger) : Nat = ledgerFee(self, ledger) + self.surcharge;
 
   public func ledgerFee(self : FeeManager, ledger : ICRC84Helper.Ledger) : Nat {
@@ -38,10 +39,12 @@ module {
     self.surcharge := s;
   };
 
+  /// Reserves the ledger fee for the consolidation of a new deposit.
   public func addFee(self : FeeManager, ledger : ICRC84Helper.Ledger) {
     self.outstandingFees += ledgerFee(self, ledger);
   };
 
+  /// Releases the fee reserved for a deposit.
   /// Must not trap, it runs after a successful consolidation.
   /// If less than `fee` was reserved then the handler pool pays the difference.
   public func subtractFee(self : FeeManager, data : Data.Data<Principal>, fee : Nat) {
@@ -57,6 +60,8 @@ module {
     outstandingFees = self.outstandingFees;
   };
 
+  /// Adjusts the fees reserved for all queued deposits to the new ledger fee.
+  /// The handler pool pays or receives the difference, credits of users do not change.
   public func onFeeChanged(self : FeeManager, data : Data.Data<Principal>, old : Nat, new : Nat, ctx : Types.TokenHandlerContext) {
     let delta = (new : Int - old) * data.depositsCount();
     data.changeHandlerPool(-delta);

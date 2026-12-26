@@ -3,6 +3,7 @@ import ICRC1 "icrc1-api";
 
 module {
 
+  /// The complete state of a handler for one ledger. It is stable.
   public type TokenHandler = {
     ownPrincipal : Principal;
     data : Data.Data<Principal>;
@@ -16,6 +17,8 @@ module {
     var isFrozen_ : Bool;
   };
 
+  /// Ledger functions and callbacks for a `TokenHandler`. It is not stable.
+  /// Create it with `TokenHandlerContext.new`, the fee accounting depends on `onFeeChanged`.
   public type TokenHandlerContext = {
     api : ICRC1.API;
     ownPrincipal : Principal;
@@ -34,6 +37,7 @@ module {
   };
 
   public type AllowanceManagerLogEvent = {
+    /// `amount` = credited + surcharge. It does not include the ledger fee.
     #allowanceDrawn : {
       amount : Nat;
       credited : Nat;
@@ -49,13 +53,16 @@ module {
   };
 
   public type DepositManagerLogEvent = {
+    /// A deposit was detected for a user without tracked deposit. The fees are charged now.
     #newDeposit : {
       depositInc : Nat;
       creditInc : Nat;
       ledgerFee : Nat;
       surcharge : Nat;
     };
+    /// The tracked deposit increased. No fees are charged for the increase.
     #depositInc : Nat;
+    /// `credited` arrived in the main account, `deducted` = credited + fee.
     #consolidated : {
       deducted : Nat;
       credited : Nat;
@@ -69,6 +76,7 @@ module {
   };
 
   public type FeeManagerLogEvent = {
+    /// `delta` is the change of the fees that are reserved for the queued deposits.
     #feeUpdated : { old : Nat; new : Nat; delta : Int };
     #surchargeUpdated : { old : Nat; new : Nat };
   };
@@ -79,12 +87,14 @@ module {
   };
 
   public type WithdrawalManagerLogEvent = {
+    /// `amount` = deducted credit, `withdrawn` includes the ledger fee.
     #withdraw : {
       to : ICRC1.Account;
       amount : Nat;
       withdrawn : Nat;
       surcharge : Nat;
     };
+    /// Credit was locked for a withdrawal (positive), or returned because nothing was transferred (negative).
     #locked : Int;
   };
 
@@ -98,6 +108,7 @@ module {
   };
 
   public type LogEvent = DepositManagerLogEvent or AllowanceManagerLogEvent or WithdrawalManagerLogEvent or CreditManagerLogEvent or FeeManagerLogEvent or {
+    /// The handler was frozen, or the outcome of a transfer is unknown.
     #error : Text;
   };
 };

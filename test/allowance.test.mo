@@ -55,7 +55,7 @@ do {
   ]);
 
   // deposit via allowance with fee expectation
-  // expected_fee != ledger_fee
+  // expected_fee != allowance fee
   // not staging a response to assert that no call is happening
   // allowance fee = 5
   assert (await* handler.depositFromAllowance(user1, user1_account, 2, ?100, ctx)) == #err(#BadFee({ expected_fee = 5 }));

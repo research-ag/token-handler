@@ -10,8 +10,8 @@ import Types "types";
 /// The same is true for the beneficiaries of allowances.
 /// Furthermore the meaning of amount is changed to be "inclusive" of fees,
 /// which better maps to ICRC-84 behaviour.
-/// The class in this module also tracks the underlying ledger fee and
-/// automatically updates the tracked value if it changes.
+/// The `Ledger` type in this module also tracks the fee of the underlying ledger.
+/// The tracked value is updated by `loadFee` and after a #BadFee error (`checkFee`, `refreshFee`).
 /// The functions in this module do not retry any ledger calls if they fail.
 module {
 
@@ -32,6 +32,7 @@ module {
 
   public func fee(self : Ledger) : Nat = self.fee;
 
+  /// Sets the tracked ledger fee and corrects the fees that were reserved with the old value.
   public func setFee(self : Ledger, newFee : Nat, ctx : Types.TokenHandlerContext) {
     ignore ctx.assertInvariant();
     let oldFee = self.fee;
@@ -42,6 +43,8 @@ module {
     ignore ctx.assertInvariant();
   };
 
+  /// Reads the fee from the ledger and updates the tracked value.
+  /// Returns null if another `loadFee` is underway or the call failed.
   public func loadFee(self : Ledger, ctx : Types.TokenHandlerContext) : async* ?Nat {
     ignore ctx.assertInvariant();
     if (self.feeLock) return null;
@@ -79,8 +82,9 @@ module {
     case null true;
   };
 
-  /// Applies the fee reported in a #BadFee error. Only for transfers between accounts of the service. Calls ctx.log and ctx.assertInvariant,
-  /// hence must only be called after the bookkeeping of the transfer has been committed.
+  /// Applies the fee reported in a #BadFee error. Only for transfers between accounts of the service.
+  /// Calls ctx.log and ctx.assertInvariant, hence must only be called after the bookkeeping of the transfer
+  /// has been committed.
   public func checkFee(self : Ledger, res : TransferResult or DrawResult, ctx : Types.TokenHandlerContext) : () {
     switch (res) {
       case (#err(#BadFee { expected_fee })) {
@@ -103,8 +107,8 @@ module {
   };
 
   // The three functions below only make the ledger call. They do not touch any state and do not call
-  // back into the application. They must run inside a self-call which does the bookkeeping, see `settle`
-  // in the managers. `fee` is passed explicitly because the tracked fee can change before the self-call runs.
+  // back into the application. They must run inside a self-call which also does the bookkeeping, see the
+  // callers in the managers. `fee` is passed explicitly because the tracked fee can change before the self-call runs.
   // They never throw.
 
   /// Consolidate funds into the main account. `amount - fee` is received.
