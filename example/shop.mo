@@ -145,6 +145,7 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     unresolved : {
       withdrawals : [(id : Nat, TokenHandler.Withdrawal)];
       consolidations : [(user : Principal, deposit : Nat)];
+      allowanceDeposits : [(id : Nat, TokenHandler.AllowanceDeposit)];
     };
   } {
     checkOwner(caller);
@@ -155,6 +156,7 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
       unresolved = {
         withdrawals = handler.unresolvedWithdrawals();
         consolidations = handler.unresolvedConsolidations();
+        allowanceDeposits = handler.unresolvedAllowanceDeposits();
       };
     };
   };
@@ -170,6 +172,12 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
   public shared ({ caller }) func resolveWithdrawal(id : Nat, executed : Bool) : async Bool {
     checkOwner(caller);
     handler.resolveWithdrawal(id, executed, ctx);
+  };
+
+  /// Settles a deposit from an allowance with an unknown outcome. `id` is in `unresolved` of `status`.
+  public shared ({ caller }) func resolveAllowanceDeposit(id : Nat, executed : Bool) : async Bool {
+    checkOwner(caller);
+    handler.resolveAllowanceDeposit(id, executed, ctx);
   };
 
   /// Returns `false` if the books still do not match.

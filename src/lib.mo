@@ -43,6 +43,9 @@ module {
   /// A withdrawal whose outcome is unknown.
   public type Withdrawal = Types.Withdrawal;
 
+  /// An allowance deposit whose outcome is unknown.
+  public type AllowanceDeposit = Types.AllowanceDeposit;
+
   /// Statistics returned by `state`. `credit.pool` is the handler credit (see `handlerCredit`), not the pool.
   /// `credit.total` is the credit of all users plus the handler credit.
   public type State = {
@@ -126,7 +129,7 @@ module {
 
   /// Returns `true` if the handler is frozen after an unexpected error.
   /// Then `notify` returns null, `trigger` does nothing, and all functions that change credit, transfer tokens
-  /// or fetch the fee trap. The exceptions are `resolveWithdrawal` and `resolveConsolidation`. See `unfreeze`.
+  /// or fetch the fee trap. The exceptions are the `resolve*` functions. See `unfreeze`.
   public func isFrozen(self : TokenHandler) : Bool = self.isFrozen_;
 
   /// Unfreezes the handler after the reason was investigated. A frozen handler stays frozen across upgrades.
@@ -378,6 +381,19 @@ module {
   /// once, and not while it is in flight. Only for administrators.
   public func resolveWithdrawal(self : TokenHandler, id : Nat, executed : Bool, ctx : Types.TokenHandlerContext) : Bool {
     let ret = self.withdrawalManager.resolve(self.data, self.creditManager, id, executed, ctx);
+    ignore ctx.assertInvariant();
+    ret;
+  };
+
+  /// Returns the allowance deposits whose outcome is unknown, with their ids. See `resolveAllowanceDeposit`.
+  public func unresolvedAllowanceDeposits(self : TokenHandler) : [(id : Nat, AllowanceDeposit)] = self.allowanceManager.unresolved.entries().toArray();
+
+  /// Settles an allowance deposit whose outcome was unknown (an #error event was logged and nothing was credited).
+  /// `id` is in the #error event and in `unresolvedAllowanceDeposits`.
+  /// `executed` tells whether the ledger executed the transfer. If it did then the user gets the credit.
+  /// Returns `false` and changes nothing if `id` is not in `unresolvedAllowanceDeposits`. Only for administrators.
+  public func resolveAllowanceDeposit(self : TokenHandler, id : Nat, executed : Bool, ctx : Types.TokenHandlerContext) : Bool {
+    let ret = self.allowanceManager.resolve(self.data, id, executed, ctx);
     ignore ctx.assertInvariant();
     ret;
   };

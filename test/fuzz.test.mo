@@ -34,6 +34,7 @@ var consolidations = 0;
 var badFees = 0;
 var settledWithdrawals = 0;
 var settledConsolidations = 0;
+var settledDraws = 0;
 
 for (round in Nat.range(0, 150)) {
   seed := round * 7919 + 1;
@@ -44,9 +45,9 @@ for (round in Nat.range(0, 150)) {
   ignore await* handler.fetchFee(ctx);
   let #ok _ = await* handler.depositFromAllowance(whale, source, 1_000_000, null, ctx) else Runtime.trap("whale");
   var received = 0; // by `destination`
-  // in a third of the rounds the answers of some transfers are lost
+  // in half of the rounds the answers of some transfers are lost
   ledger.executeLost := random(2) == 0;
-  if (round % 3 == 0) ledger.loseAnswer := func() = random(6) == 0;
+  if (round % 2 == 0) ledger.loseAnswer := func() = random(6) == 0;
   var thrown = 0;
   var settled = 0;
 
@@ -56,11 +57,17 @@ for (round in Nat.range(0, 150)) {
     for ((id, _) in handler.unresolvedWithdrawals().values()) {
       if (not handler.resolveWithdrawal(id, ledger.executeLost, ctx)) Runtime.trap("withdrawal not settled");
       settled += 1;
+      settledWithdrawals += 1;
     };
     for ((p, _) in handler.unresolvedConsolidations().values()) {
       let executed = if (ledger.executeLost) ledger.latestFee(ledger.dep(p)) else null;
       if (not handler.resolveConsolidation(p, executed, ctx)) Runtime.trap("consolidation not settled");
       settledConsolidations += 1;
+    };
+    for ((id, _) in handler.unresolvedAllowanceDeposits().values()) {
+      if (not handler.resolveAllowanceDeposit(id, ledger.executeLost, ctx)) Runtime.trap("allowance deposit not settled");
+      settled += 1;
+      settledDraws += 1;
     };
   };
 
@@ -126,7 +133,6 @@ for (round in Nat.range(0, 150)) {
     assert credits + handler.handlerCredit() == s.credit.total and s.withdrawalManager.lockedFunds == 0;
   };
   if (handler.state().flow.consolidated > 0) consolidations += 1;
-  settledWithdrawals += settled;
 };
 
 let counts = {
@@ -139,7 +145,8 @@ let counts = {
   badFees;
   settledWithdrawals;
   settledConsolidations;
+  settledDraws;
 };
-if (operations < 10_000 or deposits < 300 or draws < 300 or withdrawals < 200 or poolWithdrawals < 200 or consolidations < 100 or badFees < 50 or settledWithdrawals < 50 or settledConsolidations < 50) {
+if (operations < 10_000 or deposits < 300 or draws < 300 or withdrawals < 200 or poolWithdrawals < 200 or consolidations < 100 or badFees < 50 or settledWithdrawals < 50 or settledConsolidations < 50 or settledDraws < 50) {
   Runtime.trap("not enough activity: " # debug_show counts);
 };

@@ -201,12 +201,14 @@ shared ({ caller = deployer }) actor class Example() = self {
   public query ({ caller }) func unresolved(token : Token) : async {
     withdrawals : [(id : Nat, TokenHandler.Withdrawal)];
     consolidations : [(user : Principal, deposit : Nat)];
+    allowanceDeposits : [(id : Nat, TokenHandler.AllowanceDeposit)];
   } {
     checkAdmin(caller);
     let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
     {
       withdrawals = handler.unresolvedWithdrawals();
       consolidations = handler.unresolvedConsolidations();
+      allowanceDeposits = handler.unresolvedAllowanceDeposits();
     };
   };
 
@@ -223,6 +225,13 @@ shared ({ caller = deployer }) actor class Example() = self {
     checkAdmin(caller);
     let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
     handler.resolveWithdrawal(id, executed, context(token));
+  };
+
+  /// Settles a deposit from an allowance with an unknown outcome. `id` is in `unresolved`.
+  public shared ({ caller }) func resolveAllowanceDeposit(token : Token, id : Nat, executed : Bool) : async Bool {
+    checkAdmin(caller);
+    let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
+    handler.resolveAllowanceDeposit(id, executed, context(token));
   };
 
   /// Returns `false` if the books still do not match.

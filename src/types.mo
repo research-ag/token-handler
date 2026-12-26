@@ -37,6 +37,21 @@ module {
 
   public type AllowanceManager = {
     var totalCredited : Nat;
+    /// Id of the next allowance deposit.
+    var nextId : Nat;
+    /// Allowance deposits whose outcome is unknown, by id. They are not part of the books yet.
+    unresolved : Map.Map<Nat, AllowanceDeposit>;
+  };
+
+  public type AllowanceDeposit = {
+    /// The user who gets the credit.
+    p : Principal;
+    /// The account that the tokens are drawn from.
+    source : ICRC1.Account;
+    /// The credit for the user.
+    creditAmount : Nat;
+    /// The surcharge that applied when the deposit was made. `creditAmount + surcharge` arrives in the main account.
+    surcharge : Nat;
   };
 
   public type AllowanceManagerLogEvent = {

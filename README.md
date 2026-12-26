@@ -139,19 +139,19 @@ Most functions also take a `TokenHandlerContext`. Always create it with `TokenHa
 
 ### Unknown outcomes
 
-A ledger call can fail after the ledger has executed the transfer. Then TokenHandler keeps the amount reserved and remembers the transfer:
+A ledger call can fail after the ledger has executed the transfer. Then TokenHandler stores the transfer until an administrator settles it:
 
-| Operation         | State after an unknown outcome                     | Find with                  | Settle with            |
-| ----------------- | -------------------------------------------------- | -------------------------- | ---------------------- |
-| Withdrawal        | The amount stays in `lockedFunds`.                 | `unresolvedWithdrawals`    | `resolveWithdrawal`    |
-| Consolidation     | The user stays locked, `trackedDeposit` is `null`. | `unresolvedConsolidations` | `resolveConsolidation` |
-| Allowance deposit | Nothing is credited.                               | the `#error` event         | not available yet      |
+| Operation         | State after an unknown outcome                     | Find with                     | Settle with               |
+| ----------------- | -------------------------------------------------- | ----------------------------- | ------------------------- |
+| Withdrawal        | The amount stays in `lockedFunds`.                 | `unresolvedWithdrawals`       | `resolveWithdrawal`       |
+| Consolidation     | The user stays locked, `trackedDeposit` is `null`. | `unresolvedConsolidations`    | `resolveConsolidation`    |
+| Allowance deposit | Nothing is credited.                               | `unresolvedAllowanceDeposits` | `resolveAllowanceDeposit` |
 
 To settle it, an administrator:
 
-1. finds the transfer in `unresolvedWithdrawals` or `unresolvedConsolidations`,
+1. finds the transfer in one of the `unresolved*` lists,
 2. looks it up on the ledger,
-3. calls the function with the id of the withdrawal, or with the user of the consolidation, and tells whether the ledger has executed it.
+3. calls the `resolve*` function with the id of the transfer, or with the user of the consolidation, and tells whether the ledger has executed it.
 
 Transfers that are still in flight are not in these lists, and settled transfers are removed. The functions refuse both, so the canister does not have to be stopped and nothing can be settled twice.
 
@@ -159,7 +159,7 @@ Transfers that are still in flight are not in these lists, and settled transfers
 
 The handler freezes itself if its books do not match or if a deposit account has lost tokens. Then `notify` returns `null`, `trigger` does nothing, and functions that transfer tokens or change credit trap. It stays frozen across upgrades. Investigate the reason, then call `unfreeze`.
 
-Only administrators may be able to call `unfreeze`, `resolveWithdrawal` and `resolveConsolidation`.
+Only administrators may be able to call `unfreeze` and the `resolve*` functions.
 
 ### Fees
 
@@ -293,7 +293,8 @@ sequenceDiagram
     T-->>S: err, nothing is credited
   else outcome unknown
     L--xT: call failed
-    T--xS: throws, nothing is credited
+    Note over T: nothing is credited until resolveAllowanceDeposit
+    T--xS: throws
   end
 ```
 
@@ -356,13 +357,34 @@ The function needs the principal of the canister, which is not available inside 
 
 Users that were locked in the old data are in `unresolvedConsolidations` afterwards. If no consolidation is missing on the ledger for such a user then settle it as not executed, this only unlocks the user. The old data has only the sum of the locked withdrawals. It is in `unresolvedWithdrawals` as one withdrawal from the pool with the id 0.
 
+### Upgrading from a development version
+
+Canisters that store the `TokenHandler` record of a commit from `04fedae` to `864b4c6` need `Migration.migrateStableDataV2`, because the record has new fields. The function can be called in a `with migration` expression:
+
+```motoko
+import TokenHandler "mo:token-handler";
+import Migration "mo:token-handler/Migration";
+
+(
+  with migration = func(old : { handler : Migration.StableDataV2 }) : {
+    handler : TokenHandler.TokenHandler;
+  } = { handler = Migration.migrateStableDataV2(old.handler) }
+)
+persistent actor {
+  let handler : TokenHandler.TokenHandler;
+};
+
+```
+
+Locked users and withdrawals are taken over in the same way as from version 0.0.4. A frozen handler stays frozen. Remove the expression in the next upgrade.
+
 ## Implementation
 
 | Module              | Description                                                                                           |
 | ------------------- | ----------------------------------------------------------------------------------------------------- |
 | lib                 | Public functions, invariant check, freezing                                                           |
 | TokenHandlerContext | Connects a handler with its ledger and the log of the application                                     |
-| Migration           | Converts stable data of version 0.0.4                                                                 |
+| Migration           | Converts stable data of older versions                                                                |
 | types               | State and event types                                                                                 |
 | DepositManager      | Notifications and consolidation                                                                       |
 | AllowanceManager    | Deposits via an allowance                                                                             |

@@ -14,7 +14,7 @@ module {
     public var feeNow = initialFee;
     /// All other accounts have given an allowance.
     public var openAllowance = false;
-    /// Tells for each call of `transfer` whether its answer is lost, i.e. the caller gets an error.
+    /// Tells for each transfer whether its answer is lost, i.e. the caller gets an error.
     public var loseAnswer : () -> Bool = func() = false;
     /// Whether transfers are executed if their answer is lost.
     public var executeLost = false;
@@ -65,6 +65,26 @@ module {
       fees.add(k(from), feeNow);
       #Ok 7;
     };
+    /// The same as `move`. Returns null if the answer is lost, then `executeLost` decides whether it was executed.
+    func moveOrLose(from : ICRC1.Account, to : ICRC1.Account, n : Nat, f : ?Nat) : ?{
+      #Ok : Nat;
+      #Err : {
+        #BadFee : { expected_fee : Nat };
+        #InsufficientFunds : { balance : Nat };
+      };
+    } {
+      let isLost = loseAnswer();
+      if (isLost and not executeLost) return null;
+      let res = move(from, to, n, f);
+      switch res {
+        case (#Ok _) if (isLost) {
+          lost.add(k(to), receivedLost(to) + n);
+          return null;
+        };
+        case (#Err _) {};
+      };
+      ?res;
+    };
     /// Fee of the latest transfer from an account.
     public func latestFee(a : ICRC1.Account) : ?Nat = fees.get(k(a));
     /// Sum of all amounts that an account received by transfers with a lost answer.
@@ -78,22 +98,14 @@ module {
     public shared func balance_of(a : ICRC1.Account) : async Nat { get(a) };
     /// Ledger function, see ICRC-1.
     public shared func transfer(a : ICRC1.TransferArgs) : async ICRC1.TransferResult {
-      let isLost = loseAnswer();
-      if (isLost and not executeLost) throw Error.reject("answer lost");
-      let res = move({ owner = own; subaccount = a.from_subaccount }, a.to, a.amount, a.fee);
-      switch res {
-        case (#Ok _) if (isLost) {
-          lost.add(k(a.to), receivedLost(a.to) + a.amount);
-          throw Error.reject("answer lost");
-        };
-        case (#Err _) {};
-      };
+      let ?res = moveOrLose({ owner = own; subaccount = a.from_subaccount }, a.to, a.amount, a.fee) else throw Error.reject("answer lost");
       res;
     };
     /// Ledger function, see ICRC-2.
     public shared func transfer_from(a : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
       if (not openAllowance and k(a.from) != k({ owner = own; subaccount = a.spender_subaccount })) return #Err(#InsufficientAllowance { allowance = 0 });
-      move(a.from, a.to, a.amount, a.fee);
+      let ?res = moveOrLose(a.from, a.to, a.amount, a.fee) else throw Error.reject("answer lost");
+      res;
     };
   };
 };

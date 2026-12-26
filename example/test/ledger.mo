@@ -117,6 +117,10 @@ actor class Ledger(initialFee : Nat) {
       case (#Ok _) allowances.add(compare2, key, allowance - args.amount - fee : Nat);
       case (#Err _) {};
     };
+    if (failAfterTransfer) {
+      failAfterTransfer := false;
+      await fail(); // commits the transfer, then traps
+    };
     result;
   };
 };

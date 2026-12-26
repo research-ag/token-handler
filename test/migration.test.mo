@@ -1,4 +1,4 @@
-// Migration of the stable data of version 0.0.4.
+// Migration of the stable data of version 0.0.4 and of development versions before 0.1.0.
 import Principal "mo:core/Principal";
 
 import TokenHandler "../src";
@@ -154,4 +154,73 @@ do {
   assert handler.trackedDeposit(withCredit) == ?0;
   assert handler.state().users.total == 0;
   assert not handler.isFrozen();
+};
+
+// The record of a development version. The current record is a subtype of it.
+do {
+  let ledger = MockLedger.MockLedger("migration of the record");
+  let old = TokenHandler.new({
+    ownPrincipal = Util.own();
+    initialFee = 1;
+    triggerOnNotifications = false;
+  });
+  let oldCtx = TokenHandlerContext.new(old, ledger, func(_, _) {});
+  old.setSurcharge(2, oldCtx);
+  ignore ledger.transfer_from_.stage_unlocked(?#Ok 1);
+  assert (await* old.depositFromAllowance(withCredit, external, 50, null, oldCtx)) == #ok(50, 1);
+  assert old.debitUser(withCredit, 10, oldCtx);
+  ignore ledger.balance_.stage_unlocked(?20);
+  assert (await* old.notify(withDeposit, oldCtx)) == ?(20, 17);
+  ignore ledger.balance_.stage_unlocked(?30);
+  assert (await* old.notify(underway, oldCtx)) == ?(30, 27);
+  // a locked consolidation and two locked withdrawals
+  ignore ledger.transfer_.stage_unlocked(null);
+  await* old.trigger(1, oldCtx);
+  for (amount in [11, 12].values()) {
+    ignore ledger.transfer_.stage_unlocked(null);
+    try ignore await* old.withdrawFromCredit(withCredit, external, amount, null, oldCtx) catch _ {};
+  };
+  old.pauseNotifications();
+  old.ledger.feeLock := true; // a trap has left the lock behind
+  let before = old.state();
+  assert (before.users.locked, before.withdrawalManager.lockedFunds) == (1, 23);
+
+  let handler = Migration.migrateStableDataV2(old);
+  let ctx = TokenHandlerContext.new(handler, ledger, func(_, _) {});
+  assert handler.state() == before;
+  assert handler.ownPrincipal == Util.own() and not handler.triggerOnNotifications and not handler.isFrozen();
+  assert (handler.userCredit(withCredit), handler.userCredit(withDeposit), handler.userCredit(underway)) == (17, 17, 27);
+  assert (handler.poolCredit(), handler.surcharge(), handler.ledgerFee()) == (10, 2, 1);
+  assert handler.assertInvariant(ctx);
+
+  // the administrator can settle what was locked
+  assert handler.unresolvedConsolidations() == [(underway, 30)];
+  assert handler.unresolvedWithdrawals() == [(0, { p = null; to = Util.main(); creditAmount = 23; withdrawn = 23 })];
+  assert handler.unresolvedAllowanceDeposits() == [];
+  assert handler.resolveConsolidation(underway, ?1, ctx);
+  assert handler.resolveWithdrawal(0, false, ctx);
+  assert handler.creditUser(withCredit, 23, ctx);
+  assert (handler.userCredit(withCredit), handler.trackedDeposit(underway)) == (40, ?0);
+
+  // everything works again
+  handler.unpauseNotifications();
+  ignore ledger.fee_.stage_unlocked(?3);
+  assert (await* handler.fetchFee(ctx)) == ?3;
+  ignore ledger.transfer_.stage_unlocked(?#Ok 2);
+  await* handler.trigger(5, ctx);
+  assert handler.state().balance.deposited == 0;
+  // new withdrawals and allowance deposits get their own ids
+  ignore ledger.transfer_.stage_unlocked(null);
+  try ignore await* handler.withdrawFromCredit(withCredit, external, 40, null, ctx) catch _ {};
+  assert handler.unresolvedWithdrawals()[0].0 == 1;
+  ignore ledger.transfer_from_.stage_unlocked(null);
+  try ignore await* handler.depositFromAllowance(withCredit, external, 5, null, ctx) catch _ {};
+  assert handler.resolveAllowanceDeposit(0, true, ctx);
+  assert handler.userCredit(withCredit) == 5;
+  assert handler.assertInvariant(ctx);
+  ledger.dispose();
+
+  // a frozen handler stays frozen
+  old.isFrozen_ := true;
+  assert Migration.migrateStableDataV2(old).isFrozen();
 };

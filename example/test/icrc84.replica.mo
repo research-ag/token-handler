@@ -118,6 +118,7 @@ actor Test {
     assert (await service.unresolved(b)) == {
       withdrawals = [];
       consolidations = [];
+      allowanceDeposits = [];
     };
 
     // only the admin

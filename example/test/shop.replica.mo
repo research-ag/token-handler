@@ -79,6 +79,19 @@ actor Test {
     assert not (await shop.resolveWithdrawal(id, true)); // only once
     assert (await user.account()).credit == 0;
 
+    // The same for a deposit: the user gets the credit when the owner settles it.
+    await user.approve(depositAccount, 510);
+    await ledger.failAfterNextTransfer();
+    assert await* fails(func() : async* () { ignore await user.deposit(500) });
+    assert (await user.account()).credit == 0;
+    let { allowanceDeposits } = (await shop.status()).unresolved;
+    let (depositId, _) = allowanceDeposits[0];
+    assert allowanceDeposits == [(depositId, { p = Principal.fromActor(user); source = wallet; creditAmount = 500; surcharge = 0 })];
+    assert await shop.resolveAllowanceDeposit(depositId, true);
+    assert not (await shop.resolveAllowanceDeposit(depositId, true)); // only once
+    assert (await user.account()).credit == 500;
+    assert (await user.withdraw(500)) == 490;
+
     let { revenue; frozen } = await shop.status();
     assert revenue == 0 and not frozen;
     assert (await ledger.icrc1_balance_of(main)) == 0; // all tokens are accounted for

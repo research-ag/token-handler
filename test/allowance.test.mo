@@ -94,6 +94,57 @@ do {
   assert handler.userCredit(user1) == 0;
   assert state() == (0, 0, 0);
   assert journal.hasEvents([#error text]);
+  let id = 0;
+  assert text.contains(#text "id = 0;");
+  let deposit = {
+    p = user1;
+    source = external;
+    creditAmount = 10;
+    surcharge = 2;
+  };
+  assert handler.unresolvedAllowanceDeposits() == [(id, deposit)];
+
+  // the surcharge of a deposit does not change afterwards
+  handler.setSurcharge(7, ctx);
+  assert journal.hasEvents([#surchargeUpdated({ old = 2; new = 7 })]);
+
+  // executed: the user gets the credit, once
+  assert not handler.resolveAllowanceDeposit(id + 1, true, ctx);
+  assert handler.resolveAllowanceDeposit(id, true, ctx);
+  assert not handler.resolveAllowanceDeposit(id, true, ctx);
+  assert handler.userCredit(user1) == 10;
+  assert handler.handlerCredit() == 2;
+  assert state() == (0, 12, 0);
+  assert journal.hasEvents([#allowanceDrawn({ amount = 12; credited = 10; surcharge = 2 })]);
+
+  // not executed: nothing changes. The deposit cannot be settled while it is in flight.
+  let i = ledger.transfer_from_.stage(null);
+  let f = async {
+    try {
+      ignore await* handler.depositFromAllowance(user1, external, 20, null, ctx);
+      false;
+    } catch _ true;
+  };
+  await* ledger.transfer_from_.wait(i, #called);
+  assert handler.unresolvedAllowanceDeposits() == [];
+  assert not handler.resolveAllowanceDeposit(1, true, ctx);
+  ledger.transfer_from_.release(i);
+  assert await f;
+  assert handler.unresolvedAllowanceDeposits() == [(1, { deposit with creditAmount = 20; surcharge = 7 })];
+  assert handler.resolveAllowanceDeposit(1, false, ctx);
+  assert not handler.resolveAllowanceDeposit(1, true, ctx);
+  assert handler.userCredit(user1) == 10;
+  assert state() == (0, 12, 0);
+
+  // deposits with a known outcome are not stored
+  ignore ledger.transfer_from_.stage_unlocked(?#Ok 1);
+  assert (await* handler.depositFromAllowance(user1, external, 5, null, ctx)) == #ok(5, 1);
+  ignore ledger.transfer_from_.stage_unlocked(?#Err(#TemporarilyUnavailable));
+  assert (await* handler.depositFromAllowance(user1, external, 5, null, ctx)) == #err(#TemporarilyUnavailable);
+  assert handler.unresolvedAllowanceDeposits() == [];
+  let events = journal.eventsSinceLastCheck();
+  assert events.size() == 2; // one `#error` and one `#allowanceDrawn`
+  assert journal.matchesBooks();
   done();
 };
 

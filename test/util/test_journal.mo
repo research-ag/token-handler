@@ -149,6 +149,13 @@ module {
     /// Log function for the context of the handler.
     public func log(p : Principal, e : TokenHandler.LogEvent) = events.add((p, e));
 
+    /// The events that were logged since the last check.
+    public func eventsSinceLastCheck() : [TokenHandler.LogEvent] {
+      let res = List.empty<TokenHandler.LogEvent>();
+      for (i in Nat.range(checked, events.size())) res.add(events.at(i).1);
+      res.toArray();
+    };
+
     /// The books that follow from the events must match the books of the handler.
     /// To be called when no operation is underway, or when it waits for the ledger.
     public func matchesBooks() : Bool {
@@ -162,10 +169,9 @@ module {
     /// Checks that exactly `expected` was logged since the last call, and that the books match.
     /// Prints the difference if not.
     public func hasEvents(expected : [TokenHandler.LogEvent]) : Bool {
-      let actual = List.empty<TokenHandler.LogEvent>();
-      for (i in Nat.range(checked, events.size())) actual.add(events.at(i).1);
-      if (actual.toArray() != expected) {
-        Debug.print("expected events: " # debug_show expected # "\nactual events: " # debug_show actual.toArray());
+      let actual = eventsSinceLastCheck();
+      if (actual != expected) {
+        Debug.print("expected events: " # debug_show expected # "\nactual events: " # debug_show actual);
         return false;
       };
       matchesBooks();

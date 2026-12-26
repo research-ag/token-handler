@@ -47,9 +47,10 @@ persistent actor Test {
     if (rejectTransfer) throw Error.reject("rejected by the ledger");
     #Ok 1;
   };
-  /// Ledger function, see ICRC-2. Always succeeds.
+  /// Ledger function, see ICRC-2. Succeeds unless `rejectTransfer` is set.
   public func transfer_from(_ : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
     ledgerCalls += 1;
+    if (rejectTransfer) throw Error.reject("rejected by the ledger");
     #Ok 1;
   };
 
@@ -153,11 +154,26 @@ persistent actor Test {
     assert handler.resolveConsolidation(user, null, ctx) and not handler.resolveConsolidation(user, null, ctx);
     assert handler.trackedDeposit(user) == ?100;
 
-    // the withdrawal is not registered if its outcome is known
+    let creditBefore = handler.userCredit(user);
+    assert await* trapsInLog(#allowance);
+    assert handler.unresolvedAllowanceDeposits().size() == 1;
+    let (depositId, deposit) = handler.unresolvedAllowanceDeposits()[0];
+    assert deposit == {
+      p = user;
+      source = external;
+      creditAmount = 7;
+      surcharge = 0;
+    };
+    assert handler.userCredit(user) == creditBefore;
+    assert handler.resolveAllowanceDeposit(depositId, true, ctx) and not handler.resolveAllowanceDeposit(depositId, true, ctx);
+    assert handler.userCredit(user) == creditBefore + 7;
+
+    // transfers with a known outcome are not stored
     rejectTransfer := false;
+    assert await* trapsInLog(#allowance);
     assert await* trapsInLog(#withdraw);
     assert await* trapsInLog(#trigger);
-    assert handler.unresolvedWithdrawals() == [] and handler.unresolvedConsolidations() == [];
+    assert handler.unresolvedWithdrawals() == [] and handler.unresolvedConsolidations() == [] and handler.unresolvedAllowanceDeposits() == [];
     assert handler.assertInvariant(ctx);
   };
 
