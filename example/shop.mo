@@ -14,6 +14,8 @@ import Timer "mo:core/Timer";
 import TokenHandler "mo:token-handler";
 import TokenHandlerContext "mo:token-handler/TokenHandlerContext";
 
+/// `ledger` is the token that the shop accepts, `price` the price of one product in its smallest unit.
+/// The principal that deploys the canister becomes the owner.
 shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat) = self {
   type Account = { owner : Principal; subaccount : ?Blob };
 
@@ -99,7 +101,7 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     purchases.add(caller, purchased(caller) + 1);
   };
 
-  /// Takes one product back. The price moves from the pool to the credit of the user.
+  /// Takes one product back. Only for the owner. The price moves from the pool to the credit of the user.
   public shared ({ caller }) func refund(user : Principal) : async () {
     checkOwner(caller);
     let n = purchased(user);
@@ -134,6 +136,7 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
 
   // ---------------------------------------------------------------- Administration
 
+  /// Revenue that can be withdrawn, whether the handler is frozen, and all errors so far. Only for the owner.
   public query ({ caller }) func status() : async {
     revenue : Nat;
     frozen : Bool;
@@ -169,16 +172,18 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
 
   // ---------------------------------------------------------------- Helpers
 
+  /// Number of products that the user has bought and not returned.
   func purchased(user : Principal) : Nat = switch (purchases.get(user)) {
     case (?n) n;
     case null 0;
   };
 
+  /// Traps if the caller is not the owner.
   func checkOwner(caller : Principal) {
     if (caller != owner) Runtime.trap("Only the owner can do this");
   };
 
-  // Everybody can call as the anonymous principal, so its credit would belong to everybody.
+  /// Traps before `init`, and for the anonymous principal. Everybody can use it, so its credit would belong to everybody.
   func checkUser(caller : Principal) {
     if (caller.isAnonymous()) Runtime.trap("Log in first");
     if (not initialized) Runtime.trap("The shop is not open yet, call `init`");

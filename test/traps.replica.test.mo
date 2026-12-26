@@ -31,15 +31,19 @@ persistent actor Test {
   var ledgerFee = 5;
   var ledgerCalls = 0;
 
+  /// Ledger function, see ICRC-1.
   public func fee() : async Nat { ledgerCalls += 1; ledgerFee };
+  /// Ledger function, see ICRC-1. Every account has 100 tokens.
   public func balance_of(_ : ICRC1.Account) : async Nat {
     ledgerCalls += 1;
     100;
   };
+  /// Ledger function, see ICRC-1. Always succeeds.
   public func transfer(_ : ICRC1.TransferArgs) : async ICRC1.TransferResult {
     ledgerCalls += 1;
     #Ok 1;
   };
+  /// Ledger function, see ICRC-2. Always succeeds.
   public func transfer_from(_ : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
     ledgerCalls += 1;
     #Ok 1;
@@ -50,6 +54,7 @@ persistent actor Test {
     initialFee = 5;
     triggerOnNotifications = false;
   });
+  /// Log function that traps if `trapOnLog` is set. It never traps for `#locked`, which is logged before the ledger call.
   func log(_ : Principal, e : TokenHandler.LogEvent) {
     switch e {
       case (#locked _) {};
@@ -57,9 +62,10 @@ persistent actor Test {
     };
   };
   transient let ctx = TokenHandlerContext.new(handler, { fee; balance_of; transfer; transfer_from }, log);
-  // the same handler with a ledger that the system rejects all calls to
+  /// Context for the same handler, but with a ledger that the system rejects all calls to.
   func ctxWithLedger(ledger : Text) : TokenHandler.TokenHandlerContext = TokenHandlerContext.new(handler, TokenHandler.buildLedgerApi(Principal.fromText(ledger)), log);
 
+  /// Runs one operation in its own message, so that a trap does not stop the test.
   public func run(op : Operation) : async () {
     switch op {
       case (#notify) ignore await* handler.notify(user, ctx);
@@ -75,10 +81,12 @@ persistent actor Test {
     };
   };
 
+  /// Returns true if the operation traps or throws an error.
   func traps(op : Operation) : async* Bool {
     try { await run(op); false } catch _ true;
   };
 
+  /// The same as `traps`, but the log function traps.
   func trapsInLog(op : Operation) : async* Bool {
     trapOnLog := true;
     let r = await* traps(op);
@@ -86,7 +94,7 @@ persistent actor Test {
     r;
   };
 
-  // A trap after the response of the ledger does not undo the bookkeeping.
+  /// A trap after the response of the ledger does not undo the bookkeeping.
   func testTrapsInLog() : async* () {
     assert await* trapsInLog(#notify);
     assert handler.state().users.locked == 0; // released by `finally`
@@ -112,7 +120,7 @@ persistent actor Test {
     assert handler.assertInvariant(ctx);
   };
 
-  // The call did not reach the ledger: nothing was moved, everything is as before.
+  /// The call did not reach the ledger: nothing was moved, everything is as before.
   func testCleanRejects(ctxNoLedger : TokenHandler.TokenHandlerContext) : async* () {
     assert (await* handler.withdrawFromCredit(user, external, 50, null, ctxNoLedger)) == #err(#CallIcrc1LedgerError);
     assert handler.userCredit(user) == 52;
@@ -142,7 +150,7 @@ persistent actor Test {
     assert handler.assertInvariant(ctx);
   };
 
-  // A frozen handler makes no ledger calls. `notify` and `trigger` return, everything else that changes funds traps.
+  /// A frozen handler makes no ledger calls. `notify` and `trigger` return, everything else that changes funds traps.
   func testFrozen() : async* () {
     await run(#notify); // `trigger` has something to do
     handler.isFrozen_ := true;
@@ -159,6 +167,7 @@ persistent actor Test {
     assert handler.trackedDeposit(user) == ?0;
   };
 
+  /// Called by `mops test`. Traps if a check fails.
   public func runTests() : async () {
     await* testTrapsInLog();
     await* testCleanRejects(ctxWithLedger("rrkah-fqaaa-aaaaa-aaaaq-cai")); // the canister does not exist

@@ -8,12 +8,14 @@ module {
 
   public type CreditManager = Types.CreditManager;
 
+  /// Creates the state of the manager. The pool is empty.
   public func new() : CreditManager {
     {
       var pool = 0;
     };
   };
 
+  /// Returns the credit in the pool.
   public func poolBalance(self : CreditManager) : Nat = self.pool;
 
   /// Moves credit from the pool to the user. Returns false if the pool is too small.
@@ -28,7 +30,7 @@ module {
     self.pool -= amount;
 
     let entry = data.entry(p);
-    assert entry.changeCredit(amount);
+    assert entry.changeCredit(amount); // cannot fail, the credit increases
     ctx.log(p, #credited(amount));
     true;
   };
@@ -50,6 +52,7 @@ module {
   };
 
   /// Removes credit from a user for a withdrawal. Returns false if the credit is too small.
+  /// It does not go to the pool, the caller must book it in `lockedFunds`.
   public func burn(self : CreditManager, data : Data.Data<Principal>, p : Principal, amount : Nat) : Bool {
     ignore self;
     if (not data.entry(p).changeCredit(-amount)) return false;
@@ -62,6 +65,7 @@ module {
   };
 
   /// Removes credit from the pool for a withdrawal. Returns false if the pool is too small.
+  /// The caller must book it in `lockedFunds`.
   public func burnPool(self : CreditManager, amount : Nat) : Bool {
     if (amount > self.pool) return false;
     self.pool -= amount;

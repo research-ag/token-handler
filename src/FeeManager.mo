@@ -18,6 +18,7 @@ module {
 
   public type FeeManager = Types.FeeManager;
 
+  /// Creates the state of the manager. There is no surcharge.
   public func new() : FeeManager {
     let self : FeeManager = {
       var surcharge = 0;
@@ -29,11 +30,13 @@ module {
   /// The fee for users: ledger fee plus surcharge.
   public func fee(self : FeeManager, ledger : ICRC84Helper.Ledger) : Nat = ledgerFee(self, ledger) + self.surcharge;
 
+  /// Returns the tracked fee of the ledger.
   public func ledgerFee(self : FeeManager, ledger : ICRC84Helper.Ledger) : Nat {
     ignore self;
     ledger.fee();
   };
 
+  /// Sets the surcharge. It applies to later operations, deposits that are already credited keep the old one.
   public func setSurcharge(self : FeeManager, s : Nat, ctx : Types.TokenHandlerContext) {
     ctx.log(Principal.fromBlob(""), #surchargeUpdated({ old = self.surcharge; new = s }));
     self.surcharge := s;
@@ -53,6 +56,8 @@ module {
     data.changeHandlerPool(paid : Int - fee);
   };
 
+  /// Returns the current fees. `deposit` is the fee for users, `ledger` + `surcharge`.
+  /// `outstandingFees` are the ledger fees that are reserved for tracked deposits.
   public func state(self : FeeManager, ledger : ICRC84Helper.Ledger) : State = {
     ledger = ledgerFee(self, ledger);
     surcharge = self.surcharge;
@@ -63,6 +68,7 @@ module {
   /// Adjusts the fees reserved for all queued deposits to the new ledger fee.
   /// The handler pool pays or receives the difference, credits of users do not change.
   public func onFeeChanged(self : FeeManager, data : Data.Data<Principal>, old : Nat, new : Nat, ctx : Types.TokenHandlerContext) {
+    // One fee is reserved for each deposit, i.e. outstandingFees = ledger fee * number of deposits.
     let delta = (new : Int - old) * data.depositsCount();
     data.changeHandlerPool(-delta);
     let sum = (self.outstandingFees : Int) + delta;

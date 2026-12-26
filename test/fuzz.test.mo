@@ -18,6 +18,7 @@ let source = { owner = Principal.fromBlob("s"); subaccount = null : ?Blob };
 let destination = Util.external();
 
 var seed = 0;
+/// Pseudo-random number below `n`. The sequence depends only on `seed`, so a failure can be repeated.
 func random(n : Nat) : Nat {
   seed := (seed * 1103515245 + 12345) % 2147483648;
   (seed / 65536) % n;
@@ -42,6 +43,7 @@ for (round in Nat.range(0, 150)) {
   let #ok _ = await* handler.depositFromAllowance(whale, source, 1_000_000, null, ctx) else Runtime.trap("whale");
   var received = 0; // by `destination`
 
+  /// Adds a successful withdrawal to `received`. Returns true if it was successful.
   func countWithdrawal(r : { #ok : (Nat, Nat); #err : Any }) : Bool = switch r {
     case (#ok(_, amount)) { received += amount; true };
     case (#err _) false;

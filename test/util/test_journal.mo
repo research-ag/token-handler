@@ -29,17 +29,20 @@ module {
     // is split between the two, because the fee can change between a consolidation and its event.
     var handlerPoolAndFees : Int = 0;
 
+    /// Adds `delta` to the balance of `p`.
     func change(map : Balances, p : Principal, delta : Int) {
       let old = switch (map.get(p)) { case (?n) n; case null 0 };
       map.add(p, old + delta);
     };
 
+    /// Sum of all balances.
     func sum(map : Balances) : Int {
       var s : Int = 0;
       for (n in map.values()) s += n;
       s;
     };
 
+    /// Books one event.
     public func apply((p, event) : Event) {
       switch event {
         case (#newDeposit { depositInc; creditInc; ledgerFee; surcharge }) {
@@ -143,6 +146,7 @@ module {
     let books : Books = Books();
     var checked = 0;
 
+    /// Log function for the context of the handler.
     public func log(p : Principal, e : TokenHandler.LogEvent) = events.add((p, e));
 
     /// The books that follow from the events must match the books of the handler.

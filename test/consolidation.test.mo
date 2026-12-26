@@ -172,6 +172,8 @@ do {
   assert (await f) == ?(0, 0);
   assert journal.hasEvents([#newDeposit({ creditInc = 14; depositInc = 20; ledgerFee = 5; surcharge = 1 })]);
 
+  /// Makes a consolidation with an unknown outcome and checks that the user stays locked.
+  /// `index` is the number of the ledger transfer in this test.
   func triggerUnknown(index : Nat) : async* () {
     ignore ledger.transfer_.stage_unlocked(null);
     await* handler.trigger(1, ctx);

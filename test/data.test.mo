@@ -4,10 +4,12 @@ import Runtime "mo:core/Runtime";
 
 import { Data; Entry } "../src/Data";
 
+/// Key of the largest deposit that can be consolidated.
 func maxKey(data : Data.Data<Nat>, threshold : Nat, skip : Nat -> Bool) : ?Nat {
   let ?e = data.getMaxEligibleDepositExcept(threshold, skip) else return null;
   ?e.key();
 };
+/// Skips no key.
 func none(_ : Nat) : Bool = false;
 
 // Users are stored only while they have a lock, credit or deposit.

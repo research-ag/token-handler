@@ -20,23 +20,29 @@ module {
 
     /// Arguments of the latest call.
     public func lastBalanceOf() : ?ICRC1.Account = balanceArgs.last();
+    /// Arguments of the latest call.
     public func lastTransfer() : ?ICRC1.TransferArgs = transferArgs.last();
+    /// Arguments of the latest call.
     public func lastTransferFrom() : ?ICRC1.TransferFromArgs = transferFromArgs.last();
 
+    /// Returns the next staged response of `fee_`.
     public shared func fee() : async Nat {
       fee_.call_result(await* fee_.call());
     };
 
+    /// Returns the next staged response of `balance_`.
     public shared func balance_of(args : ICRC1.Account) : async Nat {
       balanceArgs.add(args);
       balance_.call_result(await* balance_.call());
     };
 
+    /// Returns the next staged response of `transfer_`.
     public shared func transfer(args : ICRC1.TransferArgs) : async ICRC1.TransferResult {
       transferArgs.add(args);
       transfer_.call_result(await* transfer_.call());
     };
 
+    /// Returns the next staged response of `transfer_from_`.
     public shared func transfer_from(args : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
       transferFromArgs.add(args);
       transfer_from_.call_result(await* transfer_from_.call());

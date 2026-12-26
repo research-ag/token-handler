@@ -33,6 +33,7 @@ module {
 
   public type DepositManager = Types.DepositManager;
 
+  /// Creates the state of the manager. Notifications are not paused.
   public func new() : DepositManager {
     {
       var paused = false;
@@ -42,6 +43,8 @@ module {
     };
   };
 
+  /// Returns the totals of the manager and the tracked deposits.
+  /// `deposited` = `queued` + `underway`, where `underway` are deposits with a consolidation that is not settled yet.
   public func state(self : DepositManager, data : Data.Data<Principal>) : State = {
     paused = self.paused;
     totalCredited = self.totalCredited;
@@ -58,6 +61,8 @@ module {
     self.paused := b;
   };
 
+  /// The part of `notify` that runs while the entry is locked. See `notify` for the result.
+  /// `trap` freezes the handler.
   func do_notify(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -69,9 +74,12 @@ module {
     entry : Entry.Entry<Principal>,
     ctx : Types.TokenHandlerContext,
   ) : async* ?(Nat, Nat) {
+    // Everything after this call runs in one message without another `await`: it is booked completely or not at all.
     let #ok latestDeposit = await* ICRC84Helper.loadDeposit(icrc84, p, ctx) else return null;
 
     let prevDeposit = entry.deposit();
+    // Only this package takes tokens out of a deposit account, and not while the entry is locked.
+    // Hence a lower balance means that something is seriously wrong.
     if (latestDeposit < prevDeposit) {
       // `trap` freezes the handler but does not abort execution
       trap("latestDeposit < prevDeposit on notify");
@@ -80,6 +88,8 @@ module {
     if (latestDeposit == prevDeposit or latestDeposit <= feeManager.fee(icrc84)) return ?(0, 0);
     entry.setDeposit(latestDeposit);
 
+    // The fees are charged once for each consolidation, i.e. only if there was no deposit yet. The ledger fee stays
+    // reserved in `outstandingFees` until the consolidation pays it, the surcharge goes to the handler credit.
     let depositInc = latestDeposit - prevDeposit : Nat;
     let creditInc = depositInc - (if (prevDeposit == 0) feeManager.fee(icrc84) else 0) : Nat;
 
@@ -164,10 +174,12 @@ module {
     release(self, entry, deposit);
   };
 
+  /// Logs an executed consolidation. `credited` is the amount that arrived in the main account.
   func logConsolidated(p : Principal, deposit : Nat, fee : Nat, ctx : Types.TokenHandlerContext) {
     ctx.log(p, #consolidated({ deducted = deposit; credited = deposit - fee; fee }));
   };
 
+  /// Ends a consolidation: takes the deposit out of `underwayFunds` and unlocks the entry. Must not trap.
   func release(self : DepositManager, entry : Entry.Entry<Principal>, deposit : Nat) {
     self.underwayFunds -= Nat.min(deposit, self.underwayFunds);
     ignore entry.unlock();
@@ -185,12 +197,12 @@ module {
     entry : Entry.Entry<Principal>,
     ctx : Types.TokenHandlerContext,
   ) : async* ICRC1Agent.TransferResult {
-    assert entry.lock();
+    assert entry.lock(); // cannot fail, `trigger` selects an unlocked entry in the same message
     let deposit = entry.deposit();
     let fee = feeManager.ledgerFee(icrc84);
     self.underwayFunds += deposit;
 
-    // see WithdrawalManager.withdraw
+    // The self-call makes the ledger call and books its response, see WithdrawalManager.withdraw.
     let res : ICRC1Agent.TransferResult = try {
       await async {
         let res = await* icrc84.consolidate(entry.key(), deposit, fee, ctx);
@@ -260,7 +272,7 @@ module {
   ) : async* () {
     let refused = Set.empty<Principal>();
     for (_ in Nat.range(0, n)) {
-      if (not ctx.assertInvariant()) return;
+      if (not ctx.assertInvariant()) return; // checked in each round, the previous transfer has changed the books
       let ?entry = data.getMaxEligibleDepositExcept(feeManager.ledgerFee(icrc84), func(p) = refused.contains(p)) else return;
 
       let result = await* consolidate(self, icrc84, data, feeManager, entry, ctx);

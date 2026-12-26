@@ -69,6 +69,7 @@ module {
   public func toSubaccount(p : Principal) : ICRC1.Subaccount = ICRC84.toSubaccount(p);
 
   /// Converts `ICRC1.Subaccount` to `Principal`. Returns null if it does not encode a principal.
+  /// Traps if `subaccount` is not 32 bytes long. With icrc-84 up to 0.2.0 it also traps for a length byte of 30 or 31.
   public func toPrincipal(subaccount : ICRC1.Subaccount) : ?Principal = ICRC84.toPrincipal(subaccount);
 
   /// The functions of the ledger that the package uses.
@@ -127,6 +128,7 @@ module {
   /// The application must restrict this function to its administrators.
   public func unfreeze(self : TokenHandler, ctx : Types.TokenHandlerContext) : Bool {
     self.isFrozen_ := false;
+    // freezes the handler again if the books do not match
     assertInvariant(self, ctx);
   };
 
@@ -142,7 +144,8 @@ module {
   /// Returns the current surcharge amount.
   public func surcharge(self : TokenHandler) : Nat = self.feeManager.surcharge;
 
-  /// Sets new surcharge amount.
+  /// Sets new surcharge amount. It applies to later operations. The application must restrict this function to its
+  /// administrators.
   public func setSurcharge(self : TokenHandler, s : Nat, ctx : Types.TokenHandlerContext) = self.feeManager.setSurcharge(s, ctx);
 
   /// Returns the fee for users: ledger fee plus surcharge. It is currently the same for all types.
@@ -275,6 +278,8 @@ module {
   };
 
   /// Makes up to `n` attempts to transfer a deposit to the main account, the largest deposits first.
+  /// Stops at the first failed ledger call. Does nothing if the handler is frozen. Does not return the results, see the
+  /// `#consolidated` and `#error` events.
   public func trigger(self : TokenHandler, n : Nat, ctx : Types.TokenHandlerContext) : async* () {
     if (self.isFrozen_) return;
     await* self.depositManager.trigger(
@@ -364,12 +369,16 @@ module {
   };
 
   /// Checks that the tracked assets equal the liabilities. If not then it freezes the handler and returns `false`.
+  /// It only compares the books with each other and makes no ledger call.
   public func assertInvariant(self : TokenHandler, ctx : Types.TokenHandlerContext) : Bool {
     let { totalConsolidated; funds = { deposited } } = self.depositManager.state(self.data);
     let { totalWithdrawn; lockedFunds } = self.withdrawalManager.state();
     let { totalCredited } = self.allowanceManager.state();
+    // What the service should own on the ledger: tokens in the deposit accounts and in the main account, without the
+    // amounts that are reserved for withdrawals.
     let assets = (deposited + totalConsolidated + totalCredited) : Int - lockedFunds - totalWithdrawn;
 
+    // What it owes: credits of users, handler credit, pool, and the ledger fees of future consolidations.
     let creditSum = self.data.creditSum();
     let handlerPool = self.data.handlerPoolBalance();
     let pool = self.creditManager.poolBalance();
@@ -383,7 +392,7 @@ module {
 
   /// Internal, called by the context when the ledger fee has changed.
   public func onFeeChanged(self : TokenHandler, oldFee : Nat, newFee : Nat, ctx : Types.TokenHandlerContext) : () {
-    self.data.thresholdChanged(newFee);
+    self.data.thresholdChanged(newFee); // deposits up to the fee cannot be consolidated
     self.feeManager.onFeeChanged(self.data, oldFee, newFee, ctx);
   };
 };

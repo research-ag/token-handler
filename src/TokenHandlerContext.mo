@@ -7,6 +7,7 @@ import TokenHandler "lib";
 module {
 
   /// Creates the context for `handler`. `log` is called for every event.
+  /// `log` should not trap. The books stay correct if it does, but the caller gets an error and the event is lost.
   public func new(
     handler : TokenHandler.TokenHandler,
     ledgerApi : ICRC1.API,

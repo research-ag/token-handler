@@ -15,6 +15,7 @@ actor Test {
     try { await* f(); null } catch e ?e.message();
   };
 
+  /// Called by `mops test`. Traps if a check fails.
   public func runTests() : async () {
     let ledgerA = await (with cycles = 1_000_000_000_000) Ledger.Ledger(10);
     let ledgerB = await (with cycles = 1_000_000_000_000) Ledger.Ledger(3);

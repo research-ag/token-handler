@@ -23,6 +23,7 @@ module {
 
   public type Ledger = Types.Ledger;
 
+  /// Creates the state for one ledger. `initial_fee` is used until the fee is updated.
   public func Ledger(initial_fee : Nat) : Ledger {
     {
       var fee = initial_fee;
@@ -30,6 +31,7 @@ module {
     };
   };
 
+  /// Returns the tracked fee of the ledger.
   public func fee(self : Ledger) : Nat = self.fee;
 
   /// Sets the tracked ledger fee and corrects the fees that were reserved with the old value.
@@ -43,7 +45,7 @@ module {
     ignore ctx.assertInvariant();
   };
 
-  /// Reads the fee from the ledger and updates the tracked value.
+  /// Reads the fee from the ledger and updates the tracked value. Only one call runs at a time (`feeLock`).
   /// Returns null if another `loadFee` is underway or the call failed.
   public func loadFee(self : Ledger, ctx : Types.TokenHandlerContext) : async* ?Nat {
     ignore ctx.assertInvariant();
@@ -59,7 +61,7 @@ module {
       };
       ignore ctx.assertInvariant();
       ret;
-    } finally self.feeLock := false;
+    } finally self.feeLock := false; // also runs if the log function of the application traps
   };
 
   /// Handles a #BadFee error for a transfer whose source or destination was chosen by a user.

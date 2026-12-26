@@ -12,6 +12,7 @@ import Util "util/common";
 let user1 = Principal.fromBlob("1");
 let external = Util.external();
 
+/// Expected arguments of a withdrawal to `external`.
 func transferArgs(amount : Nat, fee : Nat) : ?ICRC1.TransferArgs = ?{
   from_subaccount = null;
   to = external;
@@ -166,6 +167,7 @@ do {
 do {
   let { handler; ctx; journal; ledger; state; done } = await* funded({ Util.defaults with name = "unknown outcome"; fee = 1; surcharge = 2 }, 20, 10);
 
+  /// Makes a withdrawal with an unknown outcome and checks that it throws. `p` is null for the pool.
   func withdrawUnknown(p : ?Principal, amount : Nat) : async* () {
     ignore ledger.transfer_.stage_unlocked(null);
     let text = try {

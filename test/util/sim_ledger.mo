@@ -20,22 +20,28 @@ module {
     };
     public let bal = Map.empty<Blob, Nat>();
     let zero = VarArray.repeat<Nat8>(0, 32).toBlob();
+    /// Key of an account in `bal`. A missing subaccount equals 32 zero bytes.
     func k(a : ICRC1.Account) : Blob {
       let s = switch (a.subaccount) { case (?s) s; case null zero };
       (debug_show (a.owner, s)).encodeUtf8();
     };
+    /// Balance of an account.
     public func get(a : ICRC1.Account) : Nat = switch (bal.get(k(a))) {
       case (?x) x;
       case null 0;
     };
+    /// Sets the balance of an account.
     public func set(a : ICRC1.Account, n : Nat) { bal.add(k(a), n) };
+    /// Creates tokens.
     public func mint(a : ICRC1.Account, n : Nat) = set(a, get(a) + n);
     /// Deposit account of the user `p`.
     public func dep(p : Principal) : ICRC1.Account = {
       owner = own;
       subaccount = ?ICRC84.toSubaccount(p);
     };
+    /// Main account of the service.
     public func main() : ICRC1.Account = { owner = own; subaccount = null };
+    /// Executes a transfer. `from` pays `n` plus the fee. A fee `f` that is not null must be right.
     func move(from : ICRC1.Account, to : ICRC1.Account, n : Nat, f : ?Nat) : {
       #Ok : Nat;
       #Err : {
@@ -51,11 +57,15 @@ module {
       mint(to, n);
       #Ok 7;
     };
+    /// Ledger function, see ICRC-1.
     public shared func fee() : async Nat { feeNow };
+    /// Ledger function, see ICRC-1.
     public shared func balance_of(a : ICRC1.Account) : async Nat { get(a) };
+    /// Ledger function, see ICRC-1.
     public shared func transfer(a : ICRC1.TransferArgs) : async ICRC1.TransferResult {
       move({ owner = own; subaccount = a.from_subaccount }, a.to, a.amount, a.fee);
     };
+    /// Ledger function, see ICRC-2.
     public shared func transfer_from(a : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
       if (not openAllowance and k(a.from) != k({ owner = own; subaccount = a.spender_subaccount })) return #Err(#InsufficientAllowance { allowance = 0 });
       move(a.from, a.to, a.amount, a.fee);

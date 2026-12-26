@@ -6,10 +6,12 @@ import User "shop_user";
 
 // The deployer and therefore the owner of the shop.
 actor Test {
+  /// Returns true if `f` throws an error.
   func fails(f : () -> async* ()) : async* Bool {
     try { await* f(); false } catch _ true;
   };
 
+  /// Called by `mops test`. Traps if a check fails.
   public func runTests() : async () {
     let ledger = await (with cycles = 1_000_000_000_000) Ledger.Ledger(10);
     let shop = await (with cycles = 1_000_000_000_000) Shop.Shop(Principal.fromActor(ledger), 1_000);

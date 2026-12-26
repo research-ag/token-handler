@@ -17,6 +17,7 @@ import ICRC84 "mo:icrc-84";
 import TokenHandler "mo:token-handler";
 import TokenHandlerContext "mo:token-handler/TokenHandlerContext";
 
+/// The principal that deploys the canister becomes the admin.
 shared ({ caller = deployer }) actor class Example() = self {
   // The actor does not compile if it does not match the ICRC-84 standard.
   transient let _ : ICRC84.ICRC84 = self;
@@ -35,6 +36,7 @@ shared ({ caller = deployer }) actor class Example() = self {
   let journal = List.empty<Event>();
 
   // The contexts contain functions, so they are created again after each upgrade.
+  /// Connects a handler with its ledger and with the journal.
   func newContext(token : Token, handler : TokenHandler.TokenHandler) : TokenHandler.TokenHandlerContext {
     TokenHandlerContext.new(
       handler,
@@ -46,6 +48,7 @@ shared ({ caller = deployer }) actor class Example() = self {
   transient let contexts = Map.empty<Token, TokenHandler.TokenHandlerContext>();
   for ((token, handler) in handlers.entries()) contexts.add(token, newContext(token, handler));
 
+  /// Returns the context of a token that has a handler.
   func context(token : Token) : TokenHandler.TokenHandlerContext {
     let ?ctx = contexts.get(token) else Runtime.trap("There is a context for each handler");
     ctx;
@@ -90,10 +93,12 @@ shared ({ caller = deployer }) actor class Example() = self {
 
   // ---------------------------------------------------------------- ICRC-84
 
+  /// Returns the ledgers of all registered tokens.
   public query func icrc84_supported_tokens() : async [Token] {
     handlers.keys().toArray();
   };
 
+  /// Returns the fees that users pay. All three are currently the same, see `TokenHandler.fee`.
   public query func icrc84_token_info(token : Token) : async ICRC84.TokenInfo {
     let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
     {
@@ -155,6 +160,8 @@ shared ({ caller = deployer }) actor class Example() = self {
     };
   };
 
+  /// Sends tokens to `args.to` and deducts `args.amount` from the credit of the caller. The recipient gets this amount
+  /// minus the fee.
   public shared ({ caller }) func icrc84_withdraw(args : ICRC84.WithdrawArgs) : async ICRC84.WithdrawResponse {
     checkUser(caller);
     let ?handler = handlers.get(args.token) else throw Error.reject("UnknownToken");
@@ -177,6 +184,7 @@ shared ({ caller = deployer }) actor class Example() = self {
 
   // ---------------------------------------------------------------- Administration
 
+  /// Returns the tokens whose handler is frozen. The reason is in an `#error` event.
   public query ({ caller }) func frozenTokens() : async [Token] {
     checkAdmin(caller);
     handlers.entries().filter(func(_, handler) = handler.isFrozen()).map(func(token, _) = token).toArray();
@@ -213,11 +221,12 @@ shared ({ caller = deployer }) actor class Example() = self {
 
   // ---------------------------------------------------------------- Helpers
 
+  /// Traps if the caller is not the admin.
   func checkAdmin(caller : Principal) {
     if (caller != admin) Runtime.trap("Only the admin can do this");
   };
 
-  // Everybody can call as the anonymous principal, so its credit would belong to everybody.
+  /// Traps for the anonymous principal. Everybody can use it, so its credit would belong to everybody.
   func checkUser(caller : Principal) {
     if (caller.isAnonymous()) Runtime.trap("The anonymous principal cannot have credit");
   };

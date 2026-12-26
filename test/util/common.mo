@@ -41,6 +41,7 @@ module {
     journal : TestJournal.TestJournal;
   };
 
+  /// Handler for the ledger `api`, with a journal. Its ledger fee is 0 until it is fetched.
   public func createHandler(api : TokenHandler.LedgerAPI, triggerOnNotifications : Bool) : Handler {
     let handler = TokenHandler.new({
       ownPrincipal = own();

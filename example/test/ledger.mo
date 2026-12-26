@@ -15,18 +15,22 @@ actor class Ledger(initialFee : Nat) {
   var block = 0;
   var failAfterTransfer = false;
 
+  /// Order of accounts. A missing subaccount equals 32 zero bytes, like on a real ledger.
   func compare(a : Account, b : Account) : Order.Order = switch (Principal.compare(a.owner, b.owner)) {
     case (#equal) Blob.compare(bytes(a), bytes(b));
     case c c;
   };
+  /// Order of the keys of `allowances`: (owner of the tokens, spender).
   func compare2(a : (Account, Account), b : (Account, Account)) : Order.Order = switch (compare(a.0, b.0)) {
     case (#equal) compare(a.1, b.1);
     case c c;
   };
+  /// Subaccount of an account, 32 zero bytes if it is missing.
   func bytes(a : Account) : Blob = switch (a.subaccount) {
     case (?s) s;
     case null "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00";
   };
+  /// Balance of an account, 0 if it is unknown.
   func balance(a : Account) : Nat = switch (balances.get(compare, a)) {
     case (?n) n;
     case null 0;
@@ -34,9 +38,11 @@ actor class Ledger(initialFee : Nat) {
 
   // ---------------------------------------------------------------- Control by the test
 
+  /// Creates tokens.
   public func mint(to : Account, amount : Nat) : async () {
     balances.add(compare, to, balance(to) + amount);
   };
+  /// Changes the fee of the ledger.
   public func setFee(n : Nat) : async () { fee := n };
   /// The next transfer is executed, but the caller gets an error.
   public func failAfterNextTransfer() : async () { failAfterTransfer := true };
@@ -48,6 +54,7 @@ actor class Ledger(initialFee : Nat) {
     #InsufficientFunds : { balance : Nat };
   };
 
+  /// Executes a transfer. `from` pays `amount` plus the fee. Returns the block index.
   func move(from : Account, to : Account, amount : Nat, expectedFee : ?Nat) : {
     #Ok : Nat;
     #Err : TransferError;
@@ -64,12 +71,16 @@ actor class Ledger(initialFee : Nat) {
     #Ok block;
   };
 
+  /// See ICRC-1.
   public query func icrc1_fee() : async Nat { fee };
 
+  /// See ICRC-1.
   public query func icrc1_balance_of(a : Account) : async Nat { balance(a) };
 
+  /// Always traps. An `await` of this function commits the state before the trap.
   func fail() : async () { Runtime.trap("failure after the transfer") };
 
+  /// See ICRC-1. Ignores `memo` and `created_at_time`.
   public shared ({ caller }) func icrc1_transfer(args : { from_subaccount : ?Blob; to : Account; amount : Nat; fee : ?Nat; memo : ?Blob; created_at_time : ?Nat64 }) : async {
     #Ok : Nat;
     #Err : TransferError;
@@ -82,6 +93,7 @@ actor class Ledger(initialFee : Nat) {
     result;
   };
 
+  /// See ICRC-2. Charges no fee.
   public shared ({ caller }) func icrc2_approve(args : { from_subaccount : ?Blob; spender : Account; amount : Nat }) : async {
     #Ok : Nat;
   } {
@@ -89,6 +101,7 @@ actor class Ledger(initialFee : Nat) {
     #Ok 0;
   };
 
+  /// See ICRC-2. The allowance must cover `amount` plus the fee.
   public shared ({ caller }) func icrc2_transfer_from(args : { spender_subaccount : ?Blob; from : Account; to : Account; amount : Nat; fee : ?Nat; memo : ?Blob; created_at_time : ?Nat64 }) : async {
     #Ok : Nat;
     #Err : TransferError or { #InsufficientAllowance : { allowance : Nat } };

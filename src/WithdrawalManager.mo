@@ -29,6 +29,7 @@ module {
 
   public type LogEvent = Types.WithdrawalManagerLogEvent;
 
+  /// Creates the state of the manager. Nothing was withdrawn yet.
   public func new() : WithdrawalManager {
     {
       var totalWithdrawn = 0;
@@ -36,6 +37,8 @@ module {
     };
   };
 
+  /// Returns the total that left the main account (including ledger fees), and the amount reserved for withdrawals that are
+  /// underway or have an unknown outcome.
   public func state(self : WithdrawalManager) : State = {
     totalWithdrawn = self.totalWithdrawn;
     lockedFunds = self.lockedFunds;
@@ -74,6 +77,7 @@ module {
     if (creditAmount <= realFee) return #err(#TooLowQuantity);
     if (not ICRC84Helper.isValidAccount(to)) return #err(#GenericError { error_code = 0; message = "invalid subaccount" });
 
+    // Take the credit before the call: a second withdrawal during the call must not be able to use it again.
     let (ok, principal) = switch (p) {
       case null (creditManager.burnPool(creditAmount), noPrincipal);
       case (?pp) (creditManager.burn(data, pp, creditAmount), pp);
@@ -85,6 +89,8 @@ module {
       return #err(#InsufficientCredit);
     };
 
+    // Read before the `await`, the surcharge and the ledger fee can change during the call.
+    // creditAmount = surcharge + ledger fee + received amount, amountToSend = ledger fee + received amount
     let surcharge = feeManager.surcharge;
 
     let amountToSend = switch (p) {
@@ -95,6 +101,7 @@ module {
     let ledgerFee = feeManager.ledgerFee(icrc84);
     ignore ctx.assertInvariant();
 
+    /// Undoes the reservation after a transfer that was not executed. Must not trap.
     func refund() {
       self.lockedFunds -= creditAmount;
       switch (p) {

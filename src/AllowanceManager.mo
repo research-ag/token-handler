@@ -25,6 +25,7 @@ module {
 
   public type AllowanceManager = Types.AllowanceManager;
 
+  /// Creates the state of the manager. Nothing was drawn yet.
   public func new() : AllowanceManager {
     {
       var totalCredited = 0;
@@ -64,11 +65,13 @@ module {
     let ledgerFee = feeManager.ledgerFee(icrc84);
     ignore ctx.assertInvariant();
 
-    // see WithdrawalManager.withdraw
+    // The self-call makes the ledger call and books its response, see WithdrawalManager.withdraw.
+    // Nothing is booked before the call: if the outcome is unknown then the books do not contain the transfer.
     let res : ICRC1Agent.TransferFromResult = try {
       await async {
         let res = await* icrc84.draw(p, source, creditAmount + fee, ledgerFee, ctx);
         if (res.isOk()) {
+          // `creditAmount + surcharge_` arrived in the main account, the ledger fee was paid by `source`
           self.totalCredited += creditAmount + surcharge_;
           ignore data.entry(p).changeCredit(creditAmount);
           data.changeHandlerPool(surcharge_);
@@ -118,6 +121,7 @@ module {
     };
   };
 
+  /// Returns the total amount that was drawn from allowances (credited amounts plus surcharges, without ledger fees).
   public func state(self : AllowanceManager) : State = {
     totalCredited = self.totalCredited;
   };

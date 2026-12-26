@@ -47,6 +47,7 @@ module {
     allowanceManager : { totalCredited : Nat };
   };
 
+  /// Copies an old red-black tree into a `Map`. Uses its own stack instead of recursion.
   func toMap<K, V>(tree : Tree<K, V>, compare : (K, K) -> Order.Order) : Map.Map<K, V> {
     let map = Map.empty<K, V>();
     var stack : List.List<Tree<K, V>> = ?(tree, null);
@@ -65,6 +66,8 @@ module {
     map;
   };
 
+  /// Converts the stable data of version 0.0.4 into a handler. Does not change `old`, but shares its values:
+  /// do not use `old` afterwards.
   /// The values are shared between the two trees of the old data (mutable records). This sharing is preserved.
   /// `isFrozen` was never part of the old stable data: like an upgrade with <= 0.0.4, the migration unfreezes the handler.
   public func migrateStableDataV1(
