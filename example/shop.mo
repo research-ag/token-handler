@@ -136,17 +136,26 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
 
   // ---------------------------------------------------------------- Administration
 
-  /// Revenue that can be withdrawn, whether the handler is frozen, and all errors so far. Only for the owner.
+  /// Revenue that can be withdrawn, whether the handler is frozen, all errors so far, and the transfers
+  /// that the owner has to settle. Only for the owner.
   public query ({ caller }) func status() : async {
     revenue : Nat;
     frozen : Bool;
     errors : [(Time.Time, Principal, Text)];
+    unresolved : {
+      withdrawals : [(id : Nat, TokenHandler.Withdrawal)];
+      consolidations : [(user : Principal, deposit : Nat)];
+    };
   } {
     checkOwner(caller);
     {
       revenue = handler.poolCredit();
       frozen = handler.isFrozen();
       errors = errors.toArray();
+      unresolved = {
+        withdrawals = handler.unresolvedWithdrawals();
+        consolidations = handler.unresolvedConsolidations();
+      };
     };
   };
 
@@ -157,11 +166,10 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     handler.resolveConsolidation(user, executed, ctx);
   };
 
-  /// Settles a withdrawal with an unknown outcome. `user` is `null` for a withdrawal of revenue.
-  /// The values are in the error text of `status`.
-  public shared ({ caller }) func resolveWithdrawal(user : ?Principal, to : Account, amount : Nat, withdrawn : Nat, executed : Bool) : async Bool {
+  /// Settles a withdrawal with an unknown outcome. `id` is in `unresolved` of `status`.
+  public shared ({ caller }) func resolveWithdrawal(id : Nat, executed : Bool) : async Bool {
     checkOwner(caller);
-    handler.resolveWithdrawal(user, to, amount, withdrawn, executed, ctx);
+    handler.resolveWithdrawal(id, executed, ctx);
   };
 
   /// Returns `false` if the books still do not match.

@@ -1,5 +1,6 @@
 // Traps and rejects that need real Wasm: the interpreter stops at the first trap and never runs `finally`,
 // and it cannot produce rejects of the system.
+import Error "mo:core/Error";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 
@@ -14,6 +15,7 @@ persistent actor Test {
     #trigger;
     #withdraw;
     #withdrawFromPool;
+    #withdrawAndTrap;
     #allowance;
     #fetchFee;
     #creditUser;
@@ -28,6 +30,7 @@ persistent actor Test {
     subaccount = null;
   };
   var trapOnLog = false;
+  var rejectTransfer = false;
   var ledgerFee = 5;
   var ledgerCalls = 0;
 
@@ -38,9 +41,10 @@ persistent actor Test {
     ledgerCalls += 1;
     100;
   };
-  /// Ledger function, see ICRC-1. Always succeeds.
+  /// Ledger function, see ICRC-1. Succeeds unless `rejectTransfer` is set.
   public func transfer(_ : ICRC1.TransferArgs) : async ICRC1.TransferResult {
     ledgerCalls += 1;
+    if (rejectTransfer) throw Error.reject("rejected by the ledger");
     #Ok 1;
   };
   /// Ledger function, see ICRC-2. Always succeeds.
@@ -72,6 +76,10 @@ persistent actor Test {
       case (#trigger) await* handler.trigger(1, ctx);
       case (#withdraw) ignore await* handler.withdrawFromCredit(user, external, 50, null, ctx);
       case (#withdrawFromPool) ignore await* handler.withdrawFromPool(external, 50, null, ctx);
+      case (#withdrawAndTrap) {
+        try ignore await* handler.withdrawFromCredit(user, external, 50, null, ctx) catch _ {};
+        Runtime.trap("trap in the application");
+      };
       case (#allowance) ignore await* handler.depositFromAllowance(user, external, 7, null, ctx);
       case (#fetchFee) ignore await* handler.fetchFee(ctx);
       case (#creditUser) ignore handler.creditUser(user, 1, ctx);
@@ -117,6 +125,39 @@ persistent actor Test {
     assert await* trapsInLog(#fetchFee);
     assert (await* handler.fetchFee(ctx)) == ?6;
     assert handler.ledgerFee() == 6;
+    assert handler.assertInvariant(ctx);
+  };
+
+  /// The outcome is unknown and the #error event is lost: the transfer can still be found and settled.
+  func testUnknownOutcomes() : async* () {
+    let credit = handler.userCredit(user);
+    rejectTransfer := true;
+    assert await* trapsInLog(#withdraw);
+    assert handler.unresolvedWithdrawals().size() == 1;
+    let (id, w) = handler.unresolvedWithdrawals()[0];
+    assert w == { p = ?user; to = external; creditAmount = 50; withdrawn = 50 };
+    assert handler.userCredit(user) == (credit - 50 : Nat);
+    assert handler.resolveWithdrawal(id, false, ctx) and not handler.resolveWithdrawal(id, false, ctx);
+    assert handler.userCredit(user) == credit;
+
+    // the same if the application catches the error and traps afterwards
+    assert await* traps(#withdrawAndTrap);
+    assert handler.unresolvedWithdrawals() == [(id + 1, w)];
+    assert handler.resolveWithdrawal(id + 1, false, ctx);
+    assert handler.userCredit(user) == credit;
+
+    await run(#notify);
+    assert await* trapsInLog(#trigger);
+    assert handler.unresolvedConsolidations() == [(user, 100)];
+    assert handler.trackedDeposit(user) == null;
+    assert handler.resolveConsolidation(user, null, ctx) and not handler.resolveConsolidation(user, null, ctx);
+    assert handler.trackedDeposit(user) == ?100;
+
+    // the withdrawal is not registered if its outcome is known
+    rejectTransfer := false;
+    assert await* trapsInLog(#withdraw);
+    assert await* trapsInLog(#trigger);
+    assert handler.unresolvedWithdrawals() == [] and handler.unresolvedConsolidations() == [];
     assert handler.assertInvariant(ctx);
   };
 
@@ -173,5 +214,6 @@ persistent actor Test {
     await* testCleanRejects(ctxWithLedger("rrkah-fqaaa-aaaaa-aaaaq-cai")); // the canister does not exist
     await* testCleanRejects(ctxWithLedger("aaaaa-aa")); // the canister does not have the method
     await* testFrozen();
+    await* testUnknownOutcomes();
   };
 };

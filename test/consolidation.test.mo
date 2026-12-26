@@ -180,6 +180,7 @@ do {
     assert handler.trackedDeposit(user1) == null;
     assert state() == (20, 0, 1);
     assert handler.state().balance.underway == 20;
+    assert handler.unresolvedConsolidations() == [(user1, 20)];
     assert journal.hasEvents([
       #error("Consolidation outcome unknown: " # debug_show { p = user1; deposit = 20; fee = 5; message = "Response rejected. Method name: unknown outcome transfer. Index: " # index.toText() # "." })
     ]);
@@ -205,6 +206,31 @@ do {
   assert handler.handlerCredit() == 1;
   assert journal.hasEvents([#consolidated({ credited = 15; deducted = 20; fee = 5 })]);
   assert not handler.resolveConsolidation(user1, ?5, ctx);
+  assert handler.unresolvedConsolidations() == [];
+
+  // a consolidation that is in flight cannot be settled
+  ignore ledger.balance_.stage_unlocked(?20);
+  assert (await* handler.notify(user1, ctx)) == ?(20, 14);
+  let j = ledger.transfer_.stage(?#Ok 1);
+  let g = async { await* handler.trigger(1, ctx) };
+  await* ledger.transfer_.wait(j, #called);
+  assert handler.unresolvedConsolidations() == [];
+  assert not handler.resolveConsolidation(user1, null, ctx);
+  assert not handler.resolveConsolidation(user1, ?5, ctx);
+  assert handler.trackedDeposit(user1) == null;
+  ledger.transfer_.release(j);
+  await g;
+  assert handler.trackedDeposit(user1) == ?0;
+  assert not handler.resolveConsolidation(user1, null, ctx);
+  assert journal.hasEvents([
+    #newDeposit({
+      creditInc = 14;
+      depositInc = 20;
+      ledgerFee = 5;
+      surcharge = 1;
+    }),
+    #consolidated({ credited = 15; deducted = 20; fee = 5 }),
+  ]);
 
   done();
 };

@@ -92,8 +92,18 @@ assert handler.state() == {
 assert handler.assertInvariant(ctx);
 
 // The migrated handler works. Calls that were underway are resolved by the administrator.
+assert handler.unresolvedConsolidations() == [(underway, 8)];
+assert handler.unresolvedWithdrawals() == [(0, { p = null; to = Util.main(); creditAmount = 2; withdrawn = 2 })];
 assert handler.resolveConsolidation(underway, null, ctx);
-assert handler.resolveWithdrawal(null, external, 2, 2, true, ctx);
+// a new withdrawal with an unknown outcome does not replace the old one
+ignore ledger.transfer_.stage_unlocked(null);
+try {
+  ignore await* handler.withdrawFromCredit(withCredit, external, 5, null, ctx);
+} catch _ {};
+assert handler.unresolvedWithdrawals().size() == 2;
+assert handler.resolveWithdrawal(1, false, ctx);
+assert handler.resolveWithdrawal(0, true, ctx);
+assert not handler.resolveWithdrawal(0, true, ctx);
 assert handler.trackedDeposit(underway) == ?8;
 ignore ledger.transfer_.stage_unlocked(?#Ok 1);
 ignore ledger.transfer_.stage_unlocked(?#Ok 2);
@@ -112,3 +122,36 @@ await* Util.settle(); // consolidated without a call of `trigger`
 assert handler.trackedDeposit(deleted1) == ?0;
 assert not handler.isFrozen();
 ledger.dispose();
+
+// A user that a trapped notification has left locked, and no locked withdrawal.
+do {
+  let stuck = { var lock = true; var credit = 0; var deposit = 0 };
+  let handler = Migration.migrateStableDataV1(
+    {
+      old with
+      data = {
+        old.data with
+        tree = #node(#B, #leaf, (withCredit, ?stuck), #leaf);
+        depositsTree = #leaf;
+        handlerPool = 0;
+        size = 1;
+        locks = 1;
+        credit_sum = 0;
+        deposits_count = 0;
+        deposit_sum = 0;
+      };
+      depositManager = { old.depositManager with underwayFunds = 0 };
+      creditManager = { pool = 20 };
+      feeManager = { surcharge = 1; outstandingFees = 0 };
+      withdrawalManager = { totalWithdrawn = 20; lockedFunds = 0 };
+    },
+    { ownPrincipal = Util.own(); triggerOnNotifications = false },
+  );
+  let ctx = TokenHandlerContext.new(handler, ledger, func(_, _) {});
+  assert handler.unresolvedWithdrawals() == [];
+  assert handler.unresolvedConsolidations() == [(withCredit, 0)];
+  assert handler.resolveConsolidation(withCredit, null, ctx);
+  assert handler.trackedDeposit(withCredit) == ?0;
+  assert handler.state().users.total == 0;
+  assert not handler.isFrozen();
+};

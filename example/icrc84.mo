@@ -197,6 +197,19 @@ shared ({ caller = deployer }) actor class Example() = self {
     Nat.range(from, to).map(func(i) = journal.at(i)).toArray();
   };
 
+  /// Transfers with an unknown outcome. The admin has to look them up on the ledger and settle them.
+  public query ({ caller }) func unresolved(token : Token) : async {
+    withdrawals : [(id : Nat, TokenHandler.Withdrawal)];
+    consolidations : [(user : Principal, deposit : Nat)];
+  } {
+    checkAdmin(caller);
+    let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
+    {
+      withdrawals = handler.unresolvedWithdrawals();
+      consolidations = handler.unresolvedConsolidations();
+    };
+  };
+
   /// Settles a consolidation with an unknown outcome, see "Unknown outcomes" in the README of the package.
   /// `executed` is the fee that was paid if the admin has found the transfer on the ledger, and `null` if not.
   public shared ({ caller }) func resolveConsolidation(token : Token, user : Principal, executed : ?Nat) : async Bool {
@@ -205,11 +218,11 @@ shared ({ caller = deployer }) actor class Example() = self {
     handler.resolveConsolidation(user, executed, context(token));
   };
 
-  /// Settles a withdrawal with an unknown outcome. The values are in its `#error` event.
-  public shared ({ caller }) func resolveWithdrawal(token : Token, user : Principal, to : { owner : Principal; subaccount : ?Blob }, creditAmount : Nat, withdrawn : Nat, executed : Bool) : async Bool {
+  /// Settles a withdrawal with an unknown outcome. `id` is in `unresolved`.
+  public shared ({ caller }) func resolveWithdrawal(token : Token, id : Nat, executed : Bool) : async Bool {
     checkAdmin(caller);
     let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
-    handler.resolveWithdrawal(?user, to, creditAmount, withdrawn, executed, context(token));
+    handler.resolveWithdrawal(id, executed, context(token));
   };
 
   /// Returns `false` if the books still do not match.

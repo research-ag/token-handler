@@ -139,19 +139,21 @@ Most functions also take a `TokenHandlerContext`. Always create it with `TokenHa
 
 ### Unknown outcomes
 
-A ledger call can fail after the ledger has executed the transfer. Then TokenHandler keeps the amount reserved:
+A ledger call can fail after the ledger has executed the transfer. Then TokenHandler keeps the amount reserved and remembers the transfer:
 
-| Operation         | State after an unknown outcome                     | Settle with            |
-| ----------------- | -------------------------------------------------- | ---------------------- |
-| Withdrawal        | The amount stays in `lockedFunds`.                 | `resolveWithdrawal`    |
-| Consolidation     | The user stays locked, `trackedDeposit` is `null`. | `resolveConsolidation` |
-| Allowance deposit | Nothing is credited.                               | not available yet      |
+| Operation         | State after an unknown outcome                     | Find with                  | Settle with            |
+| ----------------- | -------------------------------------------------- | -------------------------- | ---------------------- |
+| Withdrawal        | The amount stays in `lockedFunds`.                 | `unresolvedWithdrawals`    | `resolveWithdrawal`    |
+| Consolidation     | The user stays locked, `trackedDeposit` is `null`. | `unresolvedConsolidations` | `resolveConsolidation` |
+| Allowance deposit | Nothing is credited.                               | the `#error` event         | not available yet      |
 
 To settle it, an administrator:
 
-1. stops the canister and starts it again, so that no call is in flight,
-2. looks the transfer up on the ledger,
-3. calls the function with the values from the `#error` event.
+1. finds the transfer in `unresolvedWithdrawals` or `unresolvedConsolidations`,
+2. looks it up on the ledger,
+3. calls the function with the id of the withdrawal, or with the user of the consolidation, and tells whether the ledger has executed it.
+
+Transfers that are still in flight are not in these lists, and settled transfers are removed. The functions refuse both, so the canister does not have to be stopped and nothing can be settled twice.
 
 ### Frozen handler
 
@@ -351,6 +353,8 @@ let handler = Migration.migrateStableDataV1(
 ```
 
 The function needs the principal of the canister, which is not available inside a `with migration` expression. Keep the old variable during the first upgrade and convert it in the actor body. Drop the variable in the next upgrade. Like an upgrade within version 0.0.4, the migration unfreezes a frozen handler.
+
+Users that were locked in the old data are in `unresolvedConsolidations` afterwards. If no consolidation is missing on the ledger for such a user then settle it as not executed, this only unlocks the user. The old data has only the sum of the locked withdrawals. It is in `unresolvedWithdrawals` as one withdrawal from the pool with the id 0.
 
 ## Implementation
 

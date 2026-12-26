@@ -1,5 +1,6 @@
 // Withdrawals from user credit and from the pool.
 import Error "mo:core/Error";
+import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 import Text "mo:core/Text";
@@ -168,7 +169,8 @@ do {
   let { handler; ctx; journal; ledger; state; done } = await* funded({ Util.defaults with name = "unknown outcome"; fee = 1; surcharge = 2 }, 20, 10);
 
   /// Makes a withdrawal with an unknown outcome and checks that it throws. `p` is null for the pool.
-  func withdrawUnknown(p : ?Principal, amount : Nat) : async* () {
+  /// Returns the id of the withdrawal.
+  func withdrawUnknown(p : ?Principal, amount : Nat, withdrawn : Nat) : async* Nat {
     ignore ledger.transfer_.stage_unlocked(null);
     let text = try {
       ignore switch p {
@@ -180,43 +182,90 @@ do {
     assert text.startsWith(#text "Withdrawal outcome unknown: ");
     assert handler.withdrawalManager.lockedFunds == amount;
     assert journal.hasEvents([#locked(amount), #error text]);
+    assert handler.unresolvedWithdrawals().size() == 1;
+    let (id, w) = handler.unresolvedWithdrawals()[0];
+    assert w == { p; to = external; creditAmount = amount; withdrawn };
+    assert text.contains(#text("id = " # id.toText() # ";"));
+    id;
   };
 
   // from credit, not executed
-  await* withdrawUnknown(?user1, 10);
+  let id1 = await* withdrawUnknown(?user1, 10, 8);
   assert handler.userCredit(user1) == 10;
-  assert handler.resolveWithdrawal(?user1, external, 10, 8, false, ctx);
+  assert not handler.resolveWithdrawal(id1 + 1, false, ctx);
+  assert handler.resolveWithdrawal(id1, false, ctx);
   assert handler.userCredit(user1) == 20;
   assert journal.hasEvents([#locked(-10)]);
 
   // from credit, executed
-  await* withdrawUnknown(?user1, 10);
-  assert handler.resolveWithdrawal(?user1, external, 10, 8, true, ctx);
+  let id2 = await* withdrawUnknown(?user1, 10, 8);
+  assert not handler.resolveWithdrawal(id1, false, ctx); // was already settled
+  assert handler.resolveWithdrawal(id2, true, ctx);
   assert handler.userCredit(user1) == 10;
   assert handler.handlerCredit() == 4;
   assert journal.hasEvents([#withdraw({ to = external; amount = 10; withdrawn = 8; surcharge = 2 })]);
 
   // from the pool, not executed
-  await* withdrawUnknown(null, 6);
+  let id3 = await* withdrawUnknown(null, 6, 6);
   assert handler.poolCredit() == 4;
-  assert handler.resolveWithdrawal(null, external, 6, 6, false, ctx);
+  assert handler.resolveWithdrawal(id3, false, ctx);
   assert handler.poolCredit() == 10;
   assert journal.hasEvents([#locked(-6)]);
 
   // from the pool, executed
-  await* withdrawUnknown(null, 6);
-  // values that do not fit the locked amount are refused
-  assert not handler.resolveWithdrawal(null, external, 7, 6, true, ctx);
-  assert not handler.resolveWithdrawal(null, external, 6, 7, true, ctx);
-  assert handler.withdrawalManager.lockedFunds == 6;
-  assert handler.resolveWithdrawal(null, external, 6, 6, true, ctx);
+  let id4 = await* withdrawUnknown(null, 6, 6);
+  assert handler.resolveWithdrawal(id4, true, ctx);
   assert handler.poolCredit() == 4;
   assert journal.hasEvents([#withdraw({ to = external; amount = 6; withdrawn = 6; surcharge = 0 })]);
 
   // nothing is locked any more
   assert handler.withdrawalManager.lockedFunds == 0;
-  assert not handler.resolveWithdrawal(?user1, external, 6, 6, false, ctx);
+  for (id in [id1, id2, id3, id4].values()) assert not handler.resolveWithdrawal(id, false, ctx);
+  assert handler.unresolvedWithdrawals() == [];
   assert state() == (0, 18, 0);
+  done();
+};
+
+// Only withdrawals with an unknown outcome can be settled, each of them once.
+do {
+  let { handler; ctx; journal; ledger; done } = await* funded({ Util.defaults with name = "settle once"; fee = 1 }, 60, 0);
+
+  /// Makes a withdrawal of 20.
+  func withdraw() : async* Text {
+    try debug_show (await* handler.withdrawFromCredit(user1, external, 20, null, ctx)) catch _ "threw";
+  };
+  /// Tries to settle all ids that were used so far. Returns the number of successes.
+  func resolveAll() : Nat {
+    var n = 0;
+    for (id in [0, 1, 2, 3].values()) if (handler.resolveWithdrawal(id, false, ctx)) n += 1;
+    n;
+  };
+
+  let i = ledger.transfer_.stage(null);
+  let f = async { await* withdraw() };
+  await* ledger.transfer_.wait(i, #called);
+  let j = ledger.transfer_.stage(?#Ok 5);
+  let g = async { await* withdraw() };
+  await* ledger.transfer_.wait(j, #called);
+  assert handler.withdrawalManager.lockedFunds == 40;
+
+  // both are in flight
+  assert handler.unresolvedWithdrawals() == [];
+  assert resolveAll() == 0;
+
+  // one has an unknown outcome, the other one is still in flight and stays locked
+  ledger.transfer_.release(i);
+  assert (await f) == "threw";
+  assert handler.unresolvedWithdrawals().size() == 1;
+  assert resolveAll() == 1;
+  assert resolveAll() == 0;
+  assert (handler.userCredit(user1), handler.withdrawalManager.lockedFunds) == (40, 20);
+
+  ledger.transfer_.release(j);
+  assert (await g) == debug_show (#ok(5, 19));
+  assert resolveAll() == 0;
+  assert (handler.userCredit(user1), handler.withdrawalManager.lockedFunds) == (40, 0);
+  assert journal.matchesBooks();
   done();
 };
 

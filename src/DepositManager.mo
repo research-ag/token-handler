@@ -40,6 +40,7 @@ module {
       var totalConsolidated = 0;
       var totalCredited = 0;
       var underwayFunds = 0;
+      unresolved = Set.empty<Principal>();
     };
   };
 
@@ -186,7 +187,8 @@ module {
   };
 
   /// Attempts to consolidate the funds for a particular principal.
-  /// If the outcome of the transfer is unknown then the entry stays locked and its deposit stays in `underwayFunds`.
+  /// If the outcome of the transfer is unknown then the entry stays locked, its deposit stays in `underwayFunds`, and the
+  /// user is added to `unresolved`.
   /// Unlocking it would be wrong: if the transfer was executed then the tracked deposit is too high, a retry fails
   /// forever and the next notification freezes the handler. See `resolve`.
   func consolidate(
@@ -201,41 +203,52 @@ module {
     let deposit = entry.deposit();
     let fee = feeManager.ledgerFee(icrc84);
     self.underwayFunds += deposit;
+    // true until the consolidation is settled or released
+    var open = true;
 
-    // The self-call makes the ledger call and books its response, see WithdrawalManager.withdraw.
-    let res : ICRC1Agent.TransferResult = try {
-      await async {
-        let res = await* icrc84.consolidate(entry.key(), deposit, fee, ctx);
-        switch (res) {
-          case (#ok _) settle(self, icrc84, data, feeManager, entry, deposit, fee);
-          case (#err(#CallOutcomeUnknown _)) {};
-          case (#err _) release(self, entry, deposit);
+    // `finally` also runs if the code after the self-call traps, see WithdrawalManager.withdraw.
+    try {
+      // The self-call makes the ledger call and books its response, see WithdrawalManager.withdraw.
+      let res : ICRC1Agent.TransferResult = try {
+        await async {
+          let res = await* icrc84.consolidate(entry.key(), deposit, fee, ctx);
+          switch (res) {
+            case (#ok _) {
+              settle(self, icrc84, data, feeManager, entry, deposit, fee);
+              open := false;
+            };
+            case (#err(#CallOutcomeUnknown _)) {};
+            case (#err _) { release(self, entry, deposit); open := false };
+          };
+          res;
         };
-        res;
+      } catch (e) {
+        let failure = ICRC1Agent.classify(e);
+        // the self-call did not run
+        if (failure == #CallIcrc1LedgerError) {
+          release(self, entry, deposit);
+          open := false;
+        };
+        #err(failure);
       };
-    } catch (e) {
-      let failure = ICRC1Agent.classify(e);
-      // the self-call did not run
-      if (failure == #CallIcrc1LedgerError) release(self, entry, deposit);
-      #err(failure);
-    };
 
-    icrc84.checkFee(res, ctx);
-    switch (res) {
-      case (#ok _) {
-        logConsolidated(entry.key(), deposit, fee, ctx);
+      icrc84.checkFee(res, ctx);
+      switch (res) {
+        case (#ok _) {
+          logConsolidated(entry.key(), deposit, fee, ctx);
+        };
+        case (#err(#CallOutcomeUnknown message)) {
+          ctx.log(entry.key(), #error("Consolidation outcome unknown: " # debug_show { p = entry.key(); deposit; fee; message }));
+        };
+        case (#err _) {};
       };
-      case (#err(#CallOutcomeUnknown message)) {
-        ctx.log(entry.key(), #error("Consolidation outcome unknown: " # debug_show { p = entry.key(); deposit; fee; message }));
-      };
-      case (#err _) {};
-    };
-    res;
+      res;
+    } finally if (open) self.unresolved.add(entry.key());
   };
 
   /// Settles a consolidation whose outcome was unknown, after an operator looked it up on the ledger.
   /// `executed` is null if the transfer did not happen, otherwise the fee it paid (see the #error event).
-  /// Must not be called while a call for `p` is still in flight.
+  /// Returns false if `p` is not in `unresolved`, i.e. if the consolidation is still in flight or was already settled.
   public func resolve(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -245,9 +258,9 @@ module {
     executed : ?Nat,
     ctx : Types.TokenHandlerContext,
   ) : Bool {
-    let ?entry = data.get(p) else return false;
+    if (not self.unresolved.contains(p)) return false;
+    let entry = data.entry(p); // locked, hence the deposit did not change since the transfer
     let deposit = entry.deposit();
-    if (not entry.locked() or deposit == 0 or deposit > self.underwayFunds) return false;
     switch (executed) {
       case (?fee) {
         if (fee > deposit) return false;
@@ -256,6 +269,7 @@ module {
       };
       case null release(self, entry, deposit);
     };
+    self.unresolved.remove(p);
     true;
   };
 

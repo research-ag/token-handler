@@ -1,3 +1,6 @@
+import Map "mo:core/Map";
+import Set "mo:core/Set";
+
 import { Data } "Data";
 import ICRC1 "icrc1-api";
 
@@ -50,6 +53,8 @@ module {
     var totalConsolidated : Nat;
     var totalCredited : Nat;
     var underwayFunds : Nat;
+    /// Users with a consolidation whose outcome is unknown.
+    unresolved : Set.Set<Principal>;
   };
 
   public type DepositManagerLogEvent = {
@@ -84,6 +89,20 @@ module {
   public type WithdrawalManager = {
     var totalWithdrawn : Nat;
     var lockedFunds : Nat;
+    /// Id of the next withdrawal.
+    var nextId : Nat;
+    /// Withdrawals whose outcome is unknown, by id. Their amounts are part of `lockedFunds`.
+    unresolved : Map.Map<Nat, Withdrawal>;
+  };
+
+  public type Withdrawal = {
+    /// The user whose credit was used, null for a withdrawal from the pool.
+    p : ?Principal;
+    to : ICRC1.Account;
+    /// The deducted credit.
+    creditAmount : Nat;
+    /// The amount that leaves the main account, including the ledger fee.
+    withdrawn : Nat;
   };
 
   public type WithdrawalManagerLogEvent = {

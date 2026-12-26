@@ -3,6 +3,7 @@ import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Order "mo:core/Order";
 import Principal "mo:core/Principal";
+import Set "mo:core/Set";
 
 import Types "types";
 
@@ -66,6 +67,25 @@ module {
     map;
   };
 
+  /// The users that are locked in the old data. No call can be in flight during an upgrade, hence nothing else would
+  /// unlock them. Either the outcome of a consolidation is unknown, or a notification trapped.
+  func unresolvedConsolidations(old : StableDataV1) : Set.Set<Principal> {
+    let res = Set.empty<Principal>();
+    for ((p, v) in toMap<Principal, Value>(old.data.tree, Principal.compare).entries()) {
+      if (v.lock) res.add(p);
+    };
+    res;
+  };
+
+  /// The old data contains only the sum of the locked withdrawals. It becomes one withdrawal from the pool with id 0.
+  /// If it is settled as not executed then the administrator can give the credit to its owner with `creditUser`.
+  func unresolvedWithdrawals(old : StableDataV1, ownPrincipal : Principal) : Map.Map<Nat, Types.Withdrawal> {
+    let res = Map.empty<Nat, Types.Withdrawal>();
+    let locked = old.withdrawalManager.lockedFunds;
+    if (locked > 0) res.add(0, { p = null; to = { owner = ownPrincipal; subaccount = null }; creditAmount = locked; withdrawn = locked });
+    res;
+  };
+
   /// Converts the stable data of version 0.0.4 into a handler. Does not change `old`, but shares its values:
   /// do not use `old` afterwards.
   /// The values are shared between the two trees of the old data (mutable records). This sharing is preserved.
@@ -101,6 +121,7 @@ module {
       var totalConsolidated = old.depositManager.totalConsolidated;
       var totalCredited = old.depositManager.totalCredited;
       var underwayFunds = old.depositManager.underwayFunds;
+      unresolved = unresolvedConsolidations(old);
     };
     creditManager = { var pool = old.creditManager.pool };
     feeManager = {
@@ -111,6 +132,8 @@ module {
     withdrawalManager = {
       var totalWithdrawn = old.withdrawalManager.totalWithdrawn;
       var lockedFunds = old.withdrawalManager.lockedFunds;
+      var nextId = 1;
+      unresolved = unresolvedWithdrawals(old, options.ownPrincipal);
     };
     allowanceManager = {
       var totalCredited = old.allowanceManager.totalCredited;

@@ -32,6 +32,8 @@ var withdrawals = 0;
 var poolWithdrawals = 0;
 var consolidations = 0;
 var badFees = 0;
+var settledWithdrawals = 0;
+var settledConsolidations = 0;
 
 for (round in Nat.range(0, 150)) {
   seed := round * 7919 + 1;
@@ -42,6 +44,25 @@ for (round in Nat.range(0, 150)) {
   ignore await* handler.fetchFee(ctx);
   let #ok _ = await* handler.depositFromAllowance(whale, source, 1_000_000, null, ctx) else Runtime.trap("whale");
   var received = 0; // by `destination`
+  // in a third of the rounds the answers of some transfers are lost
+  ledger.executeLost := random(2) == 0;
+  if (round % 3 == 0) ledger.loseAnswer := func() = random(6) == 0;
+  var thrown = 0;
+  var settled = 0;
+
+  /// What an administrator does: settles all transfers with an unknown outcome.
+  /// It is right at any time, also while other transfers are in flight.
+  func resolveAll() {
+    for ((id, _) in handler.unresolvedWithdrawals().values()) {
+      if (not handler.resolveWithdrawal(id, ledger.executeLost, ctx)) Runtime.trap("withdrawal not settled");
+      settled += 1;
+    };
+    for ((p, _) in handler.unresolvedConsolidations().values()) {
+      let executed = if (ledger.executeLost) ledger.latestFee(ledger.dep(p)) else null;
+      if (not handler.resolveConsolidation(p, executed, ctx)) Runtime.trap("consolidation not settled");
+      settledConsolidations += 1;
+    };
+  };
 
   /// Adds a successful withdrawal to `received`. Returns true if it was successful.
   func countWithdrawal(r : { #ok : (Nat, Nat); #err : Any }) : Bool = switch r {
@@ -76,16 +97,20 @@ for (round in Nat.range(0, 150)) {
         };
       };
       if (random(3) == 0) await async {};
+      if (random(3) == 0) resolveAll();
     };
-    for (c in calls.values()) await c;
+    // a call throws only if the outcome of its transfer is unknown
+    for (c in calls.values()) try await c catch _ thrown += 1;
     await* Util.settle();
+    resolveAll();
+    assert settled == thrown;
 
     // nothing is underway now
     let s = handler.state();
     assert handler.assertInvariant(ctx) and not handler.isFrozen();
     assert journal.matchesBooks();
     if (ledger.get(ledger.main()) != s.balance.consolidated) Runtime.trap(debug_show (round, ledger.get(ledger.main()), s));
-    assert ledger.get(destination) == received;
+    assert ledger.get(destination) == received + ledger.receivedLost(destination);
     var tracked = 0;
     var credits = handler.userCredit(whale);
     var queued = 0;
@@ -101,6 +126,7 @@ for (round in Nat.range(0, 150)) {
     assert credits + handler.handlerCredit() == s.credit.total and s.withdrawalManager.lockedFunds == 0;
   };
   if (handler.state().flow.consolidated > 0) consolidations += 1;
+  settledWithdrawals += settled;
 };
 
 let counts = {
@@ -111,7 +137,9 @@ let counts = {
   poolWithdrawals;
   consolidations;
   badFees;
+  settledWithdrawals;
+  settledConsolidations;
 };
-if (operations < 10_000 or deposits < 300 or draws < 300 or withdrawals < 200 or poolWithdrawals < 200 or consolidations < 100 or badFees < 50) {
+if (operations < 10_000 or deposits < 300 or draws < 300 or withdrawals < 200 or poolWithdrawals < 200 or consolidations < 100 or badFees < 50 or settledWithdrawals < 50 or settledConsolidations < 50) {
   Runtime.trap("not enough activity: " # debug_show counts);
 };

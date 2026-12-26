@@ -10,9 +10,12 @@
 /// Contributors: Andrii Stepanov (AStepanov25), Denys Kushnarov (reginleif888), Andy Gura (AndyGura)
 
 import Int "mo:core/Int";
+import Iter "mo:core/Iter";
+import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
+import Set "mo:core/Set";
 import Text "mo:core/Text";
 import Prim "mo:prim";
 
@@ -36,6 +39,9 @@ module {
   public type TokenHandlerContext = Types.TokenHandlerContext;
   /// Events that are passed to the log function of the context.
   public type LogEvent = Types.LogEvent;
+
+  /// A withdrawal whose outcome is unknown.
+  public type Withdrawal = Types.Withdrawal;
 
   /// Statistics returned by `state`. `credit.pool` is the handler credit (see `handlerCredit`), not the pool.
   /// `credit.total` is the credit of all users plus the handler credit.
@@ -347,23 +353,31 @@ module {
     ret;
   };
 
+  /// Returns the users with a consolidation whose outcome is unknown, and their deposits. See `resolveConsolidation`.
+  public func unresolvedConsolidations(self : TokenHandler) : [(p : Principal, deposit : Nat)] {
+    self.depositManager.unresolved.values().map(func(p) = (p, self.data.entry(p).deposit())).toArray();
+  };
+
   /// Settles a consolidation whose outcome was unknown (an #error event was logged and `p` stayed locked).
   /// `executed` is null if the ledger did not execute the transfer, otherwise the fee it paid.
-  /// Must not be called while calls are in flight for `p`. This is certain after the canister was stopped and started.
-  /// Returns `false` and changes nothing if there is no such consolidation. Only for administrators.
+  /// Returns `false` and changes nothing if `p` is not in `unresolvedConsolidations` or if the fee is not possible.
+  /// Only for administrators.
   public func resolveConsolidation(self : TokenHandler, p : Principal, executed : ?Nat, ctx : Types.TokenHandlerContext) : Bool {
     let ret = self.depositManager.resolve(self.ledger, self.data, self.feeManager, p, executed, ctx);
     ignore ctx.assertInvariant();
     ret;
   };
 
+  /// Returns the withdrawals whose outcome is unknown, with their ids. See `resolveWithdrawal`.
+  public func unresolvedWithdrawals(self : TokenHandler) : [(id : Nat, Withdrawal)] = self.withdrawalManager.unresolved.entries().toArray();
+
   /// Settles a withdrawal whose outcome was unknown (an #error event was logged and the amount stayed in `lockedFunds`).
-  /// The arguments are the values in the #error event, `p` is null for a withdrawal from the pool.
+  /// `id` is in the #error event and in `unresolvedWithdrawals`.
   /// `executed` tells whether the ledger executed the transfer. If not then the credit is returned.
-  /// Must not be called while the withdrawal is still in flight. This is certain after the canister was stopped and started.
-  /// Returns `false` and changes nothing if the amounts are not possible. Only for administrators.
-  public func resolveWithdrawal(self : TokenHandler, p : ?Principal, to : ICRC1.Account, creditAmount : Nat, withdrawn : Nat, executed : Bool, ctx : Types.TokenHandlerContext) : Bool {
-    let ret = self.withdrawalManager.resolve(self.data, self.creditManager, p, to, creditAmount, withdrawn, executed, ctx);
+  /// Returns `false` and changes nothing if `id` is not in `unresolvedWithdrawals`. Each withdrawal can be settled only
+  /// once, and not while it is in flight. Only for administrators.
+  public func resolveWithdrawal(self : TokenHandler, id : Nat, executed : Bool, ctx : Types.TokenHandlerContext) : Bool {
+    let ret = self.withdrawalManager.resolve(self.data, self.creditManager, id, executed, ctx);
     ignore ctx.assertInvariant();
     ret;
   };

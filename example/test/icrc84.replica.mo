@@ -111,8 +111,14 @@ actor Test {
     assert (await service.icrc84_query([b]))[0].1.credit == 0;
     let events = await service.events(0);
     let (_, _, _, #error _) = events[events.size() - 1] else Runtime.trap("#error event expected");
-    assert await service.resolveWithdrawal(b, user, withdrawal.to, 100, 100, true);
-    assert not (await service.resolveWithdrawal(b, user, withdrawal.to, 100, 100, true));
+    let (id, { p }) = (await service.unresolved(b)).withdrawals[0];
+    assert p == ?user;
+    assert await service.resolveWithdrawal(b, id, true);
+    assert not (await service.resolveWithdrawal(b, id, true)); // only once
+    assert (await service.unresolved(b)) == {
+      withdrawals = [];
+      consolidations = [];
+    };
 
     // only the admin
     assert (await* failure(func() : async* () { await stranger.registerToken(a) })) != null;

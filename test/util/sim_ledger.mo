@@ -1,4 +1,5 @@
 import Blob "mo:core/Blob";
+import Error "mo:core/Error";
 import Map "mo:core/Map";
 import Principal "mo:core/Principal";
 import Text "mo:core/Text";
@@ -13,6 +14,12 @@ module {
     public var feeNow = initialFee;
     /// All other accounts have given an allowance.
     public var openAllowance = false;
+    /// Tells for each call of `transfer` whether its answer is lost, i.e. the caller gets an error.
+    public var loseAnswer : () -> Bool = func() = false;
+    /// Whether transfers are executed if their answer is lost.
+    public var executeLost = false;
+    let lost = Map.empty<Blob, Nat>();
+    let fees = Map.empty<Blob, Nat>();
     /// Transfers to this account are burns, their fee is 0.
     public let minting : ICRC1.Account = {
       owner = Principal.fromBlob("mint");
@@ -55,7 +62,15 @@ module {
       if (b < n + feeNow) return #Err(#InsufficientFunds { balance = b });
       set(from, b - n - feeNow);
       mint(to, n);
+      fees.add(k(from), feeNow);
       #Ok 7;
+    };
+    /// Fee of the latest transfer from an account.
+    public func latestFee(a : ICRC1.Account) : ?Nat = fees.get(k(a));
+    /// Sum of all amounts that an account received by transfers with a lost answer.
+    public func receivedLost(a : ICRC1.Account) : Nat = switch (lost.get(k(a))) {
+      case (?x) x;
+      case null 0;
     };
     /// Ledger function, see ICRC-1.
     public shared func fee() : async Nat { feeNow };
@@ -63,7 +78,17 @@ module {
     public shared func balance_of(a : ICRC1.Account) : async Nat { get(a) };
     /// Ledger function, see ICRC-1.
     public shared func transfer(a : ICRC1.TransferArgs) : async ICRC1.TransferResult {
-      move({ owner = own; subaccount = a.from_subaccount }, a.to, a.amount, a.fee);
+      let isLost = loseAnswer();
+      if (isLost and not executeLost) throw Error.reject("answer lost");
+      let res = move({ owner = own; subaccount = a.from_subaccount }, a.to, a.amount, a.fee);
+      switch res {
+        case (#Ok _) if (isLost) {
+          lost.add(k(a.to), receivedLost(a.to) + a.amount);
+          throw Error.reject("answer lost");
+        };
+        case (#Err _) {};
+      };
+      res;
     };
     /// Ledger function, see ICRC-2.
     public shared func transfer_from(a : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {

@@ -66,7 +66,17 @@ actor Test {
     assert await* fails(func() : async* () { ignore await user.withdraw(400) });
     assert (await user.account()).credit == 0;
     assert (await shop.status()).errors.size() == 1;
-    assert await shop.resolveWithdrawal(?Principal.fromActor(user), wallet, 400, 400, true);
+    let withdrawal = {
+      p = ?Principal.fromActor(user);
+      to = wallet;
+      creditAmount = 400;
+      withdrawn = 400;
+    };
+    let { withdrawals; consolidations } = (await shop.status()).unresolved;
+    let (id, _) = withdrawals[0];
+    assert withdrawals == [(id, withdrawal)] and consolidations == [];
+    assert await shop.resolveWithdrawal(id, true);
+    assert not (await shop.resolveWithdrawal(id, true)); // only once
     assert (await user.account()).credit == 0;
 
     let { revenue; frozen } = await shop.status();
