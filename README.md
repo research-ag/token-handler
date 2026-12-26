@@ -181,9 +181,62 @@ Each user has an individual deposit account. It is a subaccount of the service t
 
 Later the tokens are transferred from the deposit account to the main account of the service. This is called consolidation. It is scheduled by `notify` if `triggerOnNotifications` is set. The service should also call `trigger` regularly, for example with a timer, because a consolidation can fail.
 
-🔗 [Structure visualization](https://github.com/research-ag/token-handler/assets/154005444/9e3c81db-2671-44ab-ba10-9c37febdaed9)
+Thick arrows move tokens, thin arrows are calls:
 
-🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/6c165fda-ac79-440d-8460-7dfdd114f15f)
+```mermaid
+flowchart LR
+  U([User])
+  subgraph C[Service canister]
+    S[Service] --> T[TokenHandler]
+  end
+  subgraph L[Ledger]
+    D[Deposit account of the user]
+    M[Main account of the service]
+  end
+  U ==>|1. transfer| D
+  U -->|2. notify| S
+  T -->|3. read balance, 4. start consolidation| D
+  D ==>|consolidation| M
+```
+
+The calls in detail:
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant S as Service
+  participant T as TokenHandler
+  participant L as Ledger
+
+  U->>L: transfer to the deposit account
+  L-->>U: ok
+  U->>S: notify
+  S->>T: notify
+  T->>T: lock the user
+  T->>L: read balance of the deposit account
+  L-->>T: balance
+  opt new deposit, larger than the fee
+    T->>T: record the deposit, credit the user
+    T->>T: schedule the consolidation, if enabled
+  end
+  T->>T: unlock the user
+  T-->>S: increase of deposit and credit
+  S-->>U: increase of deposit and credit
+
+  Note over T,L: Consolidation, scheduled by notify or started by trigger
+  T->>T: lock the user
+  T->>L: transfer from the deposit account to the main account
+  alt executed
+    L-->>T: ok
+    T->>T: set the deposit to 0, unlock the user
+  else not executed
+    L-->>T: error
+    T->>T: unlock the user, the deposit is tried again later
+  else outcome unknown
+    L--xT: call failed
+    Note over T: the user stays locked until resolveConsolidation
+  end
+```
 
 ### Deposit via an allowance
 
@@ -197,9 +250,50 @@ An allowance cannot be used if:
 - the ledger or the wallet of the user does not support ICRC-2
 - the user wants to deposit directly from an exchange
 
-🔗 [Structure visualization](https://github.com/research-ag/token-handler/assets/154005444/34ab07eb-6594-4cd5-82c0-e14b9d41bebe)
+Thick arrows move tokens, thin arrows are calls:
 
-🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/584600ec-b35d-464d-b731-4d6b0825ec52)
+```mermaid
+flowchart LR
+  U([User])
+  subgraph C[Service canister]
+    S[Service] --> T[TokenHandler]
+  end
+  subgraph L[Ledger]
+    A[Source account]
+    M[Main account of the service]
+  end
+  U -->|1. approve| A
+  U -->|2. request deposit| S
+  T -->|3. start transfer from allowance| A
+  A ==>|transfer| M
+```
+
+The calls in detail:
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant S as Service
+  participant T as TokenHandler
+  participant L as Ledger
+
+  U->>L: approve, the spender has the subaccount of the user
+  L-->>U: ok
+  U->>S: request deposit
+  S->>T: depositFromAllowance
+  T->>L: transfer from the source account to the main account
+  alt executed
+    L-->>T: ok
+    T->>T: credit the user
+    T-->>S: ok, credited amount and transaction index
+  else not executed
+    L-->>T: error
+    T-->>S: err, nothing is credited
+  else outcome unknown
+    L--xT: call failed
+    T--xS: throws, nothing is credited
+  end
+```
 
 ### Withdrawal
 
@@ -208,7 +302,33 @@ Tokens are transferred from the main account of the service to any account.
 - `withdrawFromCredit` uses the credit of a user.
 - `withdrawFromPool` uses the pool.
 
-🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/b6f3d737-4635-46bf-b667-509cf228cd3a)
+`withdrawFromCredit` in detail. `withdrawFromPool` works in the same way, but with the pool instead of the credit of the user:
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant S as Service
+  participant T as TokenHandler
+  participant L as Ledger
+
+  U->>S: request withdrawal
+  S->>T: withdrawFromCredit
+  T->>T: deduct the credit, add it to lockedFunds
+  T->>L: transfer from the main account to the recipient
+  alt executed
+    L-->>T: ok
+    T->>T: remove it from lockedFunds
+    T-->>S: ok, transaction index and received amount
+  else not executed
+    L-->>T: error
+    T->>T: remove it from lockedFunds, return the credit
+    T-->>S: err, the user can try again
+  else outcome unknown
+    L--xT: call failed
+    Note over T: the amount stays in lockedFunds until resolveWithdrawal
+    T--xS: throws, do not refund the user
+  end
+```
 
 ### API documentation
 

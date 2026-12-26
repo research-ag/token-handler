@@ -21,6 +21,7 @@
 - Add an example of a shop, tests for the examples, and a README with a walkthrough
 - Replace dfx with mops and icp-cli
 - Remove the dev container
+- README: replace the outdated diagram images with Mermaid diagrams
 
 ## 0.0.4
 
