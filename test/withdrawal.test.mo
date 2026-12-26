@@ -1,138 +1,253 @@
+// Withdrawals from user credit and from the pool.
+import Error "mo:core/Error";
 import Principal "mo:core/Principal";
-import TokenHandler "../src";
+import Runtime "mo:core/Runtime";
+import Text "mo:core/Text";
 
-import MockLedger "util/mock_ledger";
+import TokenHandler "../src";
+import ICRC1 "../src/icrc1-api";
+import Sim "util/sim_ledger";
 import Util "util/common";
 
 let user1 = Principal.fromBlob("1");
-let account = { owner = Principal.fromBlob("o"); subaccount = null };
-let DEBUG = false;
+let external = Util.external();
+
+func transferArgs(amount : Nat, fee : Nat) : ?ICRC1.TransferArgs = ?{
+  from_subaccount = null;
+  to = external;
+  amount;
+  fee = ?fee;
+  memo = null;
+  created_at_time = null;
+};
+
+/// Handler where user1 has `credit` and the pool has `pool`.
+func funded(options : Util.Options, credit : Nat, pool : Nat) : async* Util.Setup {
+  let s = await* Util.setup(options);
+  let { handler; ctx; journal; ledger } = s;
+  ignore ledger.transfer_from_.stage_unlocked(?#Ok 0);
+  assert (await* handler.depositFromAllowance(user1, external, credit + pool, null, ctx)) == #ok(credit + pool, 0);
+  if (pool > 0) assert handler.debitUser(user1, pool, ctx);
+  assert journal.matchesBooks();
+  s;
+};
 
 do {
-  let mock_ledger = MockLedger.MockLedger(DEBUG, "withdrawal");
-  let (handler, ctx, journal, state) = Util.createHandler(mock_ledger, false);
+  let { handler; ctx; journal; ledger; state; done } = await* funded({ Util.defaults with name = "from credit"; fee = 1; surcharge = 2 }, 15, 0);
+  assert handler.fee(#withdrawal) == 3;
+  assert state() == (0, 17, 0);
 
-  // update fee first time
-  ignore mock_ledger.fee_.stage_unlocked(?3);
-  ignore await* handler.fetchFee(ctx);
-  assert handler.ledgerFee() == 3;
-  assert journal.hasEvents([
-    #feeUpdated({ new = 3; old = 0; delta = 0 }),
-  ]);
-
-  // update surcharge
-  handler.setSurcharge(2, ctx);
-  assert handler.surcharge() == 2;
-  assert journal.hasEvents([
-    #surchargeUpdated({ new = 2; old = 0 }),
-  ]);
-
-  // increase deposit again
-  ignore mock_ledger.balance_.stage_unlocked(?20);
-  assert (await* handler.notify(user1, ctx)) == ?(20, 15);
-  assert state() == (20, 0, 1);
-  assert journal.hasEvents([
-    #newDeposit {
-      creditInc = 15;
-      depositInc = 20;
-      ledgerFee = 3;
-      surcharge = 2;
-    }
-  ]);
-
-  // trigger consolidation
-  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 42);
-  await* handler.trigger(1, ctx);
-  ignore mock_ledger.balance_.stage_unlocked(?0);
-  assert state() == (0, 17, 0); // consolidation successful
-  assert journal.hasEvents([
-    #consolidated({
-      credited = 17;
-      deducted = 20;
-      fee = 3;
-    }),
-  ]);
-
-  // update ledger fee
-  ignore mock_ledger.fee_.stage_unlocked(?1);
-  ignore await* handler.fetchFee(ctx);
-  assert journal.hasEvents([
-    #feeUpdated({ new = 1; old = 3; delta = 0 }),
-  ]);
-
-  // withdraw from credit (fee < amount <= credit)
-  // should be successful
-  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 42);
-  assert (await* handler.withdrawFromCredit(user1, account, 5, null, ctx)) == #ok(42, 2);
+  // fee < amount <= credit
+  ignore ledger.transfer_.stage_unlocked(?#Ok 42);
+  assert (await* handler.withdrawFromCredit(user1, external, 5, ?3, ctx)) == #ok(42, 2);
+  assert ledger.lastTransfer() == transferArgs(2, 1);
   assert handler.userCredit(user1) == 10;
-  assert handler.handlerCredit() == 4;
+  assert handler.handlerCredit() == 4; // surcharges of the deposit and of the withdrawal
   assert state() == (0, 14, 0);
   assert journal.hasEvents([
     #locked(5),
-    #withdraw({ amount = 5; surcharge = 2; withdrawn = 3; to = account }),
+    #withdraw({ amount = 5; surcharge = 2; withdrawn = 3; to = external }),
   ]);
 
-  // withdraw from credit (amount <= fee)
-  // We are not staging a transfer_ response.
-  // By doing so we assert that no call to transfer_ will happen.
-  // If it did then we would get a pop from queue error.
-  assert (await* handler.withdrawFromCredit(user1, account, 3, null, ctx)) == #err(#TooLowQuantity);
-  assert handler.userCredit(user1) == 10; // not changed
-  assert state() == (0, 14, 0); // state unchanged
+  // The cases below are refused without a ledger call.
+  // amount <= fee
+  assert (await* handler.withdrawFromCredit(user1, external, 3, null, ctx)) == #err(#TooLowQuantity);
+  // credit < amount
+  assert (await* handler.withdrawFromCredit(user1, external, 11, null, ctx)) == #err(#InsufficientCredit);
+  // unexpected fee
+  assert (await* handler.withdrawFromCredit(user1, external, 10, ?100, ctx)) == #err(#BadFee { expected_fee = 3 });
+  // malformed subaccount
+  let bad = { owner = user1; subaccount = ?("short" : Blob) };
+  let #err(#GenericError _) = await* handler.withdrawFromCredit(user1, bad, 10, null, ctx) else Runtime.trap("#GenericError expected");
+  assert handler.userCredit(user1) == 10;
   assert journal.hasEvents([]);
 
-  // withdraw from credit (credit < amount)
-  // We are not staging a transfer_ response because no call will happen.
-  assert (await* handler.withdrawFromCredit(user1, account, 100, null, ctx)) == #err(#InsufficientCredit);
-  assert state() == (0, 14, 0); // state unchanged
-  assert journal.hasEvents([]);
-
-  // increase fee while withdraw is underway
-  // withdraw should fail, fee should be updated
-  ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 2 }));
-  ignore mock_ledger.fee_.stage_unlocked(?2); // the handler asks the ledger for its fee
-  let f2 = async {
-    await* handler.withdrawFromCredit(user1, account, 5, null, ctx);
-  };
-  assert (await f2) == #err(#BadFee { expected_fee = 4 });
-  assert state() == (0, 14, 0); // state unchanged
-
+  // The ledger reports a changed fee: the user is refunded, the fee is updated.
+  ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 2 }));
+  ignore ledger.fee_.stage_unlocked(?2); // the handler asks the ledger for its fee
+  assert (await* handler.withdrawFromCredit(user1, external, 5, null, ctx)) == #err(#BadFee { expected_fee = 4 });
+  assert handler.userCredit(user1) == 10;
   assert journal.hasEvents([
     #locked(5),
     #locked(-5),
     #feeUpdated({ new = 2; old = 1; delta = 0 }),
   ]);
 
-  // debit user
-  // (for checking withdrawal from pool)
-  assert handler.debitUser(user1, 10, ctx);
-  assert journal.hasEvents([#debited(10)]);
-  assert handler.userCredit(user1) == 0;
-  assert handler.poolCredit() == 10;
-
-  // withdraw from pool (ledger_fee < amount <= pool_credit)
-  // should be successful
-  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 42);
-  assert (await* handler.withdrawFromPool(account, 4, null, ctx)) == #ok(42, 2);
-  assert handler.poolCredit() == 6;
-  assert state() == (0, 10, 0);
+  // The same, but the new fee has become known while the withdrawal was underway.
+  // The handler does not ask the ledger again.
+  let i = ledger.transfer_.stage(?#Err(#BadFee { expected_fee = 5 }));
+  let f = async {
+    await* handler.withdrawFromCredit(user1, external, 5, null, ctx);
+  };
+  await* ledger.transfer_.wait(i, #called);
+  assert handler.withdrawalManager.lockedFunds == 5;
+  ignore ledger.fee_.stage_unlocked(?5);
+  assert (await* handler.fetchFee(ctx)) == ?5;
+  ledger.transfer_.release(i);
+  assert (await f) == #err(#BadFee { expected_fee = 7 });
+  assert handler.userCredit(user1) == 10;
   assert journal.hasEvents([
-    #locked(4),
-    #withdraw({ amount = 4; to = account; surcharge = 0; withdrawn = 4 }),
+    #locked(5),
+    #feeUpdated({ new = 5; old = 2; delta = 0 }),
+    #locked(-5),
   ]);
 
-  // withdraw from pool (amount <= ledger_fee)
-  // We are not staging a transfer_ response because no call will happen.
-  assert (await* handler.withdrawFromPool(account, 2, null, ctx)) == #err(#TooLowQuantity);
-  assert handler.poolCredit() == 6; // not changed
-  assert state() == (0, 10, 0); // state unchanged
+  done();
+};
+
+// Withdrawals from the pool pay the ledger fee, but no surcharge.
+do {
+  let { handler; ctx; journal; ledger; state; done } = await* funded({ Util.defaults with name = "from pool"; fee = 1; surcharge = 2 }, 0, 10);
+
+  // ledger fee < amount <= pool
+  ignore ledger.transfer_.stage_unlocked(?#Ok 42);
+  assert (await* handler.withdrawFromPool(external, 4, ?1, ctx)) == #ok(42, 3);
+  assert ledger.lastTransfer() == transferArgs(3, 1);
+  assert handler.poolCredit() == 6;
+  assert state() == (0, 8, 0);
+  assert journal.hasEvents([
+    #locked(4),
+    #withdraw({ amount = 4; to = external; surcharge = 0; withdrawn = 4 }),
+  ]);
+
+  // refused without a ledger call
+  assert (await* handler.withdrawFromPool(external, 1, null, ctx)) == #err(#TooLowQuantity);
+  assert (await* handler.withdrawFromPool(external, 7, null, ctx)) == #err(#InsufficientCredit);
+  assert (await* handler.withdrawFromPool(external, 6, ?3, ctx)) == #err(#BadFee { expected_fee = 1 });
+  assert handler.poolCredit() == 6;
   assert journal.hasEvents([]);
 
-  // withdraw from pool (credit < amount)
-  // We are not staging a transfer_ response because no call will happen.
-  assert (await* handler.withdrawFromPool(account, 100, null, ctx)) == #err(#InsufficientCredit);
-  assert state() == (0, 10, 0); // state unchanged
-  assert journal.hasEvents([]);
+  // the ledger reports a changed fee: the pool is refunded, the fee is updated
+  ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 3 }));
+  ignore ledger.fee_.stage_unlocked(?3);
+  assert (await* handler.withdrawFromPool(external, 6, null, ctx)) == #err(#BadFee { expected_fee = 3 });
+  assert handler.poolCredit() == 6;
+  assert journal.hasEvents([
+    #locked(6),
+    #locked(-6),
+    #feeUpdated({ new = 3; old = 1; delta = 0 }),
+  ]);
 
-  assert not handler.isFrozen();
+  // the full pool
+  ignore ledger.transfer_.stage_unlocked(?#Ok 43);
+  assert (await* handler.withdrawFromPool(external, 6, null, ctx)) == #ok(43, 3);
+  assert handler.poolCredit() == 0;
+
+  assert journal.matchesBooks();
+  done();
+};
+
+// Errors of the ledger are passed on, the source of the withdrawal is refunded.
+do {
+  let { handler; ctx; journal; ledger; done } = await* funded({ Util.defaults with name = "ledger errors"; fee = 1; surcharge = 2 }, 10, 10);
+  let errors : [ICRC1.TransferError] = [
+    #BadBurn { min_burn_amount = 1 },
+    #InsufficientFunds { balance = 2 },
+    #TooOld,
+    #CreatedInFuture { ledger_time = 4 },
+    #Duplicate { duplicate_of = 5 },
+    #TemporarilyUnavailable,
+    #GenericError { error_code = 6; message = "m" },
+  ];
+  for (e in errors.values()) {
+    ignore ledger.transfer_.stage_unlocked(?#Err e);
+    let #err fromCredit = await* handler.withdrawFromCredit(user1, external, 10, null, ctx) else Runtime.trap("error expected");
+    ignore ledger.transfer_.stage_unlocked(?#Err e);
+    let #err fromPool = await* handler.withdrawFromPool(external, 10, null, ctx) else Runtime.trap("error expected");
+    assert debug_show fromCredit == debug_show e and debug_show fromPool == debug_show e;
+    assert handler.userCredit(user1) == 10 and handler.poolCredit() == 10;
+    assert journal.hasEvents([#locked(10), #locked(-10), #locked(10), #locked(-10)]);
+  };
+  done();
+};
+
+// The ledger rejects the call: the outcome is unknown. The function throws and the amount stays locked
+// until the administrator has found out what happened.
+do {
+  let { handler; ctx; journal; ledger; state; done } = await* funded({ Util.defaults with name = "unknown outcome"; fee = 1; surcharge = 2 }, 20, 10);
+
+  func withdrawUnknown(p : ?Principal, amount : Nat) : async* () {
+    ignore ledger.transfer_.stage_unlocked(null);
+    let text = try {
+      ignore switch p {
+        case (?p) await* handler.withdrawFromCredit(p, external, amount, null, ctx);
+        case null await* handler.withdrawFromPool(external, amount, null, ctx);
+      };
+      Runtime.trap("must throw");
+    } catch e e.message();
+    assert text.startsWith(#text "Withdrawal outcome unknown: ");
+    assert handler.withdrawalManager.lockedFunds == amount;
+    assert journal.hasEvents([#locked(amount), #error text]);
+  };
+
+  // from credit, not executed
+  await* withdrawUnknown(?user1, 10);
+  assert handler.userCredit(user1) == 10;
+  assert handler.resolveWithdrawal(?user1, external, 10, 8, false, ctx);
+  assert handler.userCredit(user1) == 20;
+  assert journal.hasEvents([#locked(-10)]);
+
+  // from credit, executed
+  await* withdrawUnknown(?user1, 10);
+  assert handler.resolveWithdrawal(?user1, external, 10, 8, true, ctx);
+  assert handler.userCredit(user1) == 10;
+  assert handler.handlerCredit() == 4;
+  assert journal.hasEvents([#withdraw({ to = external; amount = 10; withdrawn = 8; surcharge = 2 })]);
+
+  // from the pool, not executed
+  await* withdrawUnknown(null, 6);
+  assert handler.poolCredit() == 4;
+  assert handler.resolveWithdrawal(null, external, 6, 6, false, ctx);
+  assert handler.poolCredit() == 10;
+  assert journal.hasEvents([#locked(-6)]);
+
+  // from the pool, executed
+  await* withdrawUnknown(null, 6);
+  // values that do not fit the locked amount are refused
+  assert not handler.resolveWithdrawal(null, external, 7, 6, true, ctx);
+  assert not handler.resolveWithdrawal(null, external, 6, 7, true, ctx);
+  assert handler.withdrawalManager.lockedFunds == 6;
+  assert handler.resolveWithdrawal(null, external, 6, 6, true, ctx);
+  assert handler.poolCredit() == 4;
+  assert journal.hasEvents([#withdraw({ to = external; amount = 6; withdrawn = 6; surcharge = 0 })]);
+
+  // nothing is locked any more
+  assert handler.withdrawalManager.lockedFunds == 0;
+  assert not handler.resolveWithdrawal(?user1, external, 6, 6, false, ctx);
+  assert state() == (0, 18, 0);
+  done();
+};
+
+// A withdrawal to the minting account needs fee 0. This must not change the tracked ledger fee.
+do {
+  let ledger = Sim.Sim(Util.own(), 10);
+  let { handler; ctx; journal } = Util.createHandler(ledger, false);
+  ignore await* handler.fetchFee(ctx);
+  ledger.mint(ledger.dep(user1), 100);
+  assert (await* handler.notify(user1, ctx)) == ?(100, 90);
+  await* handler.trigger(1, ctx);
+  let #err(#GenericError _) = await* handler.withdrawFromCredit(user1, ledger.minting, 50, null, ctx) else Runtime.trap("#GenericError expected");
+  assert handler.ledgerFee() == 10;
+  assert handler.userCredit(user1) == 90;
+
+  // a real fee change is still detected
+  ledger.feeNow := 20;
+  assert (await* handler.withdrawFromCredit(user1, external, 50, null, ctx)) == #err(#BadFee { expected_fee = 20 });
+  assert handler.ledgerFee() == 20;
+  assert (await* handler.withdrawFromCredit(user1, external, 50, null, ctx)) == #ok(7, 30);
+  assert ledger.get(external) == 30;
+  assert journal.matchesBooks();
+};
+
+// Tokens sent directly to the main account are withdrawn before the consolidation: state() must not trap.
+do {
+  let ledger = Sim.Sim(Util.own(), 1);
+  let { handler; ctx; journal } = Util.createHandler(ledger, false);
+  ignore await* handler.fetchFee(ctx);
+  ledger.mint(ledger.dep(user1), 100);
+  ignore await* handler.notify(user1, ctx);
+  ledger.mint(ledger.main(), 50);
+  assert (await* handler.withdrawFromCredit(user1, external, 50, null, ctx)) == #ok(7, 49);
+  assert handler.state().balance.consolidated == 0;
+  assert journal.matchesBooks();
 };

@@ -132,6 +132,7 @@ Most functions also take a `TokenHandlerContext`. Always create it with `TokenHa
 - Do not hold several futures of the functions in this package and await them later. Await them one after the other, or place each one in its own self-call.
 - `#err` from `withdrawFromCredit`, `withdrawFromPool` or `depositFromAllowance` means that no tokens were moved. A withdrawal has returned the credit.
 - If one of these functions **throws** then the outcome of the transfer is unknown. **Do not refund the user.** An `#error` event with the details was logged.
+- Events are logged after the operation was booked. Events of operations that run at the same time can therefore be logged in another order than they were booked, for example a withdrawal before the deposit that it was paid from. The sums are right once no operation is underway.
 
 ### Unknown outcomes
 

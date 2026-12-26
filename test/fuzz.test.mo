@@ -1,77 +1,115 @@
-// Random interleavings against a ledger with real balances. After each batch the books must match the ledger.
-import Principal "mo:core/Principal";
-import Nat "mo:core/Nat";
-import Runtime "mo:core/Runtime";
+// Random interleavings against a ledger with real balances.
+// After each batch the books must match the ledger and the event log.
 import List "mo:core/List";
+import Nat "mo:core/Nat";
+import Principal "mo:core/Principal";
+import Runtime "mo:core/Runtime";
+
 import TokenHandler "../src";
 import Sim "util/sim_ledger";
 import Util "util/common";
 
-let own = Principal.fromBlob("");
-let names : [Principal] = [Principal.fromBlob("1"), Principal.fromBlob("2"), Principal.fromBlob("3"), Principal.fromBlob("4"), Principal.fromBlob("5")];
+let users : [Principal] = [Principal.fromBlob("1"), Principal.fromBlob("2"), Principal.fromBlob("3"), Principal.fromBlob("4"), Principal.fromBlob("5")];
+/// Has enough credit that withdrawals are not limited by deposits which are not consolidated yet.
 let whale = Principal.fromBlob("W");
-let ext = { owner = Principal.fromBlob("o"); subaccount = null : ?Blob };
-var x = 12345;
-func rnd(n : Nat) : Nat {
-  x := (x * 1103515245 + 12345) % 2147483648;
-  (x / 65536) % n;
+/// Source of all allowance deposits.
+let source = { owner = Principal.fromBlob("s"); subaccount = null : ?Blob };
+/// Destination of all withdrawals.
+let destination = Util.external();
+
+var seed = 0;
+func random(n : Nat) : Nat {
+  seed := (seed * 1103515245 + 12345) % 2147483648;
+  (seed / 65536) % n;
 };
-var ops = 0;
-var oks = 0;
+
+// Number of successful operations. They are checked at the end, a test that only sees refusals is worthless.
+var operations = 0;
+var deposits = 0;
+var draws = 0;
+var withdrawals = 0;
+var poolWithdrawals = 0;
+var consolidations = 0;
+var badFees = 0;
+
 for (round in Nat.range(0, 150)) {
-  x := round * 7919 + 1;
-  let l = Sim.Sim(own, rnd(6));
-  l.openAllowance := true;
-  let (h, ctx, j, _) = Util.createHandler(l, rnd(2) == 0);
-  l.mint(ext, 100_000_000);
-  ignore await* h.depositFromAllowance(whale, ext, 0, null, ctx);
-  ignore await* h.depositFromAllowance(whale, ext, 1_000_000, null, ctx);
+  seed := round * 7919 + 1;
+  let ledger = Sim.Sim(Util.own(), random(6));
+  ledger.openAllowance := true;
+  let { handler; ctx; journal } = Util.createHandler(ledger, random(2) == 0);
+  ledger.mint(source, 100_000_000);
+  ignore await* handler.fetchFee(ctx);
+  let #ok _ = await* handler.depositFromAllowance(whale, source, 1_000_000, null, ctx) else Runtime.trap("whale");
+  var received = 0; // by `destination`
+
+  func countWithdrawal(r : { #ok : (Nat, Nat); #err : Any }) : Bool = switch r {
+    case (#ok(_, amount)) { received += amount; true };
+    case (#err _) false;
+  };
+
   for (_ in Nat.range(0, 25)) {
-    let fs = List.empty<async ()>();
-    for (_ in Nat.range(0, 1 + rnd(6))) {
-      ops += 1;
-      let p = names[rnd(5)];
-      let a = rnd(60);
-      let ef : ?Nat = if (rnd(4) == 0) ?rnd(9) else null;
-      switch (rnd(11)) {
-        case 0 l.mint(l.dep(p), a);
-        case 1 { l.feeNow := rnd(15) };
-        case 2 fs.add(async { ignore await* h.fetchFee(ctx) });
-        case 3 h.setSurcharge(rnd(8), ctx);
-        case 4 fs.add(async { l.mint(l.dep(p), a); ignore await* h.notify(p, ctx) });
-        case 5 fs.add(async { await* h.trigger(1 + a % 4, ctx) });
-        case 6 fs.add(async { switch (await* h.withdrawFromCredit(p, ext, a, ef, ctx)) { case (#ok _) oks += 1; case _ {} } });
-        case 7 fs.add(async { ignore await* h.depositFromAllowance(p, ext, a, ef, ctx) });
-        case 8 fs.add(async { ignore await* h.withdrawFromCredit(p, l.minting, a, null, ctx) });
-        case 9 fs.add(async { switch (await* h.depositFromAllowance(p, l.dep(p), a, null, ctx)) { case (#ok _) assert false; case _ {} } });
+    let calls = List.empty<async ()>();
+    for (_ in Nat.range(0, 1 + random(6))) {
+      operations += 1;
+      let p = users[random(5)];
+      let amount = random(60);
+      let expectedFee = if (random(4) == 0) ?random(9) else null;
+      switch (random(11)) {
+        case 0 ledger.mint(ledger.dep(p), 3 * amount);
+        case 1 ledger.feeNow := random(15);
+        case 2 calls.add(async { ignore await* handler.fetchFee(ctx) });
+        case 3 handler.setSurcharge(random(8), ctx);
+        case 4 calls.add(async { ledger.mint(ledger.dep(p), 3 * amount); switch (await* handler.notify(p, ctx)) { case (?(n, _)) if (n > 0) deposits += 1; case null {} } });
+        case 5 calls.add(async { await* handler.trigger(1 + amount % 4, ctx) });
+        case 6 calls.add(async { switch (await* handler.withdrawFromCredit(p, destination, amount, expectedFee, ctx)) { case (#err(#BadFee _)) badFees += 1; case r if (countWithdrawal(r)) withdrawals += 1 } });
+        case 7 calls.add(async { switch (await* handler.depositFromAllowance(p, source, 3 * amount, expectedFee, ctx)) { case (#ok _) draws += 1; case _ {} } });
+        // the minting account has another fee than all other accounts
+        case 8 calls.add(async { ignore await* handler.withdrawFromCredit(p, ledger.minting, amount, null, ctx) });
+        // an account of the service is never a valid source
+        case 9 calls.add(async { switch (await* handler.depositFromAllowance(p, ledger.dep(p), amount, null, ctx)) { case (#ok _) Runtime.trap("own account accepted"); case (#err _) {} } });
         case _ {
-          ignore h.debitUser(p, a, ctx);
-          fs.add(async { ignore await* h.withdrawFromPool(ext, a / 2, ef, ctx) });
-          ignore h.creditUser(p, a / 3, ctx);
+          ignore handler.debitUser(p, amount, ctx);
+          calls.add(async { if (countWithdrawal(await* handler.withdrawFromPool(destination, amount / 2, expectedFee, ctx))) poolWithdrawals += 1 });
+          ignore handler.creditUser(p, amount / 3, ctx);
         };
       };
-      if (rnd(3) == 0) await async {};
+      if (random(3) == 0) await async {};
     };
-    for (f in fs.values()) await f;
-    for (_ in Nat.range(0, 12)) await async {};
-    // quiescent: books match the real ledger
-    let s = h.state();
-    assert ctx.assertInvariant() and not h.isFrozen();
-    if (l.get(l.main()) != s.balance.consolidated) Runtime.trap(debug_show (round, l.get(l.main()), s));
+    for (c in calls.values()) await c;
+    await* Util.settle();
+
+    // nothing is underway now
+    let s = handler.state();
+    assert handler.assertInvariant(ctx) and not handler.isFrozen();
+    assert journal.matchesBooks();
+    if (ledger.get(ledger.main()) != s.balance.consolidated) Runtime.trap(debug_show (round, ledger.get(ledger.main()), s));
+    assert ledger.get(destination) == received;
     var tracked = 0;
-    var cr = h.userCredit(whale);
-    var q = 0;
-    for (p in names.values()) {
-      let ?d = h.trackedDeposit(p) else Runtime.trap("locked");
-      assert d <= l.get(l.dep(p));
+    var credits = handler.userCredit(whale);
+    var queued = 0;
+    for (p in users.values()) {
+      let ?d = handler.trackedDeposit(p) else Runtime.trap("locked");
+      assert d <= ledger.get(ledger.dep(p));
       tracked += d;
-      cr += h.userCredit(p);
-      if (d > 0) q += 1;
+      credits += handler.userCredit(p);
+      if (d > 0) queued += 1;
     };
-    assert tracked == s.balance.deposited and q == s.users.queued and s.users.locked == 0 and s.balance.underway == 0;
-    assert s.feeManager.outstandingFees == q * s.feeManager.ledger;
-    assert cr + h.handlerCredit() == s.credit.total and s.withdrawalManager.lockedFunds == 0;
+    assert tracked == s.balance.deposited and queued == s.users.queued and s.users.locked == 0 and s.balance.underway == 0;
+    assert s.feeManager.outstandingFees == queued * s.feeManager.ledger;
+    assert credits + handler.handlerCredit() == s.credit.total and s.withdrawalManager.lockedFunds == 0;
   };
-  ignore j;
+  if (handler.state().flow.consolidated > 0) consolidations += 1;
 };
-assert ops > 10_000 and oks > 100; // enough activity
+
+let counts = {
+  operations;
+  deposits;
+  draws;
+  withdrawals;
+  poolWithdrawals;
+  consolidations;
+  badFees;
+};
+if (operations < 10_000 or deposits < 300 or draws < 300 or withdrawals < 200 or poolWithdrawals < 200 or consolidations < 100 or badFees < 50) {
+  Runtime.trap("not enough activity: " # debug_show counts);
+};

@@ -1,172 +1,170 @@
-import Array "mo:core/Array";
 import Debug "mo:core/Debug";
-import Int "mo:core/Int";
 import List "mo:core/List";
+import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
-import Time "mo:core/Time";
 
 import TokenHandler "../../src";
 
 module {
-  public class InveariantChecker() {
-    var deposited = 0;
+  type Event = (Principal, TokenHandler.LogEvent);
+
+  /// Rebuilds the books from the logged events alone, per user.
+  ///
+  /// An event is logged after its operation was booked, hence the events of concurrent operations can be in
+  /// another order than the bookings. Values can be negative in between, only the result counts.
+  public class Books() {
+    type Balances = Map.Map<Principal, Int>;
+
+    let deposits : Balances = Map.empty();
+    let credits : Balances = Map.empty();
+    let locked : Balances = Map.empty();
+    let noPrincipal = Principal.fromBlob("");
+
     var totalConsolidated = 0;
-    var totalCredited = 0;
-    var lockedFunds = 0;
+    var totalDrawn = 0;
     var totalWithdrawn = 0;
+    var pool : Int = 0;
+    // The handler pool plus the fees reserved for deposits. The log does not always tell how a fee change
+    // is split between the two, because the fee can change between a consolidation and its event.
+    var handlerPoolAndFees : Int = 0;
 
-    var creditSum = 0;
-    var handlerPool : Int = 0;
-    var pool = 0;
-    var fees = 0;
-    var ledgerFee_ = 0;
+    func change(map : Balances, p : Principal, delta : Int) {
+      let old = switch (map.get(p)) { case (?n) n; case null 0 };
+      map.add(p, old + delta);
+    };
 
-    public func checkInvariant(p : Principal, event : TokenHandler.LogEvent) : Bool {
+    func sum(map : Balances) : Int {
+      var s : Int = 0;
+      for (n in map.values()) s += n;
+      s;
+    };
+
+    public func apply((p, event) : Event) {
       switch event {
-        case (
-          #newDeposit {
-            depositInc;
-            creditInc;
-            ledgerFee;
-            surcharge;
-          }
-        ) {
-          deposited += depositInc;
-          creditSum += creditInc;
-          fees += ledgerFee;
-          handlerPool += surcharge;
+        case (#newDeposit { depositInc; creditInc; ledgerFee; surcharge }) {
+          change(deposits, p, depositInc);
+          change(credits, p, creditInc);
+          handlerPoolAndFees += ledgerFee + surcharge;
         };
-        case (#depositInc(value)) {
-          deposited += value;
-          creditSum += value;
+        case (#depositInc value) {
+          change(deposits, p, value);
+          change(credits, p, value);
         };
-        case (
-          #consolidated {
-            deducted;
-            credited;
-            fee;
-          }
-        ) {
-          deposited -= deducted;
+        case (#consolidated { deducted; credited; fee }) {
+          assert deducted == credited + fee;
+          change(deposits, p, -deducted);
           totalConsolidated += credited;
-          // the fee reserved for the deposit is the current ledger fee, the difference to the paid fee goes to the pool
-          fees -= ledgerFee_;
-          handlerPool += ledgerFee_ : Int - fee;
+          handlerPoolAndFees -= fee;
         };
-
         case (#credited value) {
           pool -= value;
-          creditSum += value;
+          change(credits, p, value);
         };
         case (#debited value) {
           pool += value;
-          creditSum -= value;
+          change(credits, p, -value);
         };
-
-        case (
-          #feeUpdated {
-            new;
-            delta;
-          }
-        ) {
-          ledgerFee_ := new;
-          handlerPool -= delta;
-          assert fees + delta >= 0;
-          fees := Int.abs(fees + delta);
-        };
-        case (#surchargeUpdated _) {};
-
-        case (
-          #allowanceDrawn {
-            amount;
-            credited;
-            surcharge;
-          }
-        ) {
-          totalCredited += amount;
-          creditSum += credited;
-          handlerPool += surcharge;
-        };
-
-        case (
-          #withdraw {
-            amount;
-            withdrawn;
-            surcharge;
-          }
-        ) {
-          lockedFunds -= amount;
-          totalWithdrawn += withdrawn;
-          handlerPool += surcharge;
+        case (#allowanceDrawn { amount; credited; surcharge }) {
+          assert amount == credited + surcharge;
+          totalDrawn += amount;
+          change(credits, p, credited);
+          handlerPoolAndFees += surcharge;
         };
         case (#locked value) {
-          assert lockedFunds + value >= 0;
-          lockedFunds := Int.abs(lockedFunds + value);
-
-          if (p == Principal.fromBlob("")) {
-            assert pool - value >= 0;
-            pool := Int.abs(pool - value);
-          } else {
-            assert creditSum - value >= 0;
-            creditSum := Int.abs(creditSum - value);
-          };
+          change(locked, p, value);
+          if (p == noPrincipal) pool -= value else change(credits, p, -value);
         };
-
-        case (#error _) {};
+        case (#withdraw { amount; withdrawn; surcharge }) {
+          assert amount == withdrawn + surcharge;
+          change(locked, p, -amount);
+          totalWithdrawn += withdrawn;
+          handlerPoolAndFees += surcharge;
+        };
+        case (#feeUpdated _ or #surchargeUpdated _ or #error _) {};
       };
-
-      let assets = deposited + totalConsolidated + totalCredited - lockedFunds - totalWithdrawn : Nat;
-      let liabilities = creditSum + handlerPool + pool + fees : Int;
-
-      assets == liabilities;
-    };
-  };
-
-  type JournalVector = List.List<(Time.Time, Principal, TokenHandler.LogEvent)>;
-
-  public class TestJournal() {
-    let journal : JournalVector = List.empty();
-    let invariantChecker : InveariantChecker = InveariantChecker();
-
-    var counter_ = 0;
-
-    public func counter() : Nat = counter_;
-
-    var verbose = false;
-
-    public func verboseOn() = verbose := true;
-
-    public func verboseOff() = verbose := false;
-
-    public func log(p : Principal, e : TokenHandler.LogEvent) {
-      let event = (Time.now(), p, e);
-      if (verbose) Debug.print("logging: " # debug_show event);
-      journal.add(event);
     };
 
-    public func hasEvents(events : [TokenHandler.LogEvent]) : Bool {
-      let prevCounter = counter_; // previous size
-      counter_ := journal.size();
-      if (counter_ != prevCounter + events.size()) return false;
-      if (events.size() == 0) return true;
-      for (i in Nat.range(prevCounter, prevCounter + events.size())) {
-        let (_, p, event) = journal.at(i);
-        if (event != events[i - prevCounter]) return false;
-        if (not invariantChecker.checkInvariant(p, event)) return false;
+    /// Compares with the books of the handler.
+    public func match(handler : TokenHandler.TokenHandler) : Bool {
+      let s = handler.state();
+      let fromEvents = {
+        deposited = sum(deposits);
+        totalConsolidated;
+        totalDrawn;
+        totalWithdrawn;
+        lockedFunds = sum(locked);
+        credits = sum(credits);
+        pool;
+        handlerPoolAndFees;
+      };
+      let fromHandler = {
+        deposited = s.balance.deposited : Int;
+        totalConsolidated = s.flow.consolidated;
+        totalDrawn = handler.allowanceManager.totalCredited;
+        totalWithdrawn = s.flow.withdrawn;
+        lockedFunds = s.withdrawalManager.lockedFunds : Int;
+        credits = s.credit.total - s.credit.pool : Int;
+        pool = handler.poolCredit() : Int;
+        handlerPoolAndFees = s.credit.pool + s.feeManager.outstandingFees : Int;
+      };
+      if (fromEvents != fromHandler) {
+        Debug.print("books from events: " # debug_show fromEvents # "\nbooks of handler: " # debug_show fromHandler);
+        return false;
+      };
+      for ((p, credit) in credits.entries()) {
+        if (handler.userCredit(p) != credit) {
+          Debug.print("credit from events: " # debug_show (p, credit) # ", from handler: " # debug_show handler.userCredit(p));
+          return false;
+        };
+      };
+      for ((p, deposit) in deposits.entries()) {
+        switch (handler.trackedDeposit(p)) {
+          case (?d) if (d != deposit) {
+            Debug.print("deposit from events: " # debug_show (p, deposit) # ", from handler: " # debug_show d);
+            return false;
+          };
+          case null {}; // locked
+        };
+      };
+      for ((p, amount) in locked.entries()) {
+        if (amount < 0) {
+          Debug.print("more unlocked than locked: " # debug_show (p, amount));
+          return false;
+        };
       };
       true;
     };
+  };
 
-    public func size() : Nat = journal.size();
+  /// Records the events of a handler.
+  public class TestJournal(handler : TokenHandler.TokenHandler) {
+    let events = List.empty<Event>();
+    let books : Books = Books();
+    var checked = 0;
 
-    public func debugShow(startFrom : Nat) : () {
-      Debug.print(
-        debug_show (
-          journal.toArray()
-          |> _.sliceToArray(startFrom, _.size())
-        )
-      );
+    public func log(p : Principal, e : TokenHandler.LogEvent) = events.add((p, e));
+
+    /// The books that follow from the events must match the books of the handler.
+    /// To be called when no operation is underway, or when it waits for the ledger.
+    public func matchesBooks() : Bool {
+      while (checked < events.size()) {
+        books.apply(events.at(checked));
+        checked += 1;
+      };
+      books.match(handler);
+    };
+
+    /// Checks that exactly `expected` was logged since the last call, and that the books match.
+    /// Prints the difference if not.
+    public func hasEvents(expected : [TokenHandler.LogEvent]) : Bool {
+      let actual = List.empty<TokenHandler.LogEvent>();
+      for (i in Nat.range(checked, events.size())) actual.add(events.at(i).1);
+      if (actual.toArray() != expected) {
+        Debug.print("expected events: " # debug_show expected # "\nactual events: " # debug_show actual.toArray());
+        return false;
+      };
+      matchesBooks();
     };
   };
 };

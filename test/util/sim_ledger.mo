@@ -1,16 +1,17 @@
-import Map "mo:core/Map";
 import Blob "mo:core/Blob";
+import Map "mo:core/Map";
 import Principal "mo:core/Principal";
 import Text "mo:core/Text";
 import VarArray "mo:core/VarArray";
 import ICRC84 "mo:icrc-84";
 import ICRC1 "../../src/icrc1-api";
-// Balance-accurate ledger. The single caller is the canister Principal "" .
-// transfer_from applies the DFINITY rule: from == spender needs no allowance.
 
 module {
+  /// Ledger with real balances. Its only caller is the canister `own`.
+  /// `transfer_from` applies the rule of the DFINITY ledger: from == spender needs no allowance.
   public class Sim(own : Principal, initialFee : Nat) = self {
     public var feeNow = initialFee;
+    /// All other accounts have given an allowance.
     public var openAllowance = false;
     /// Transfers to this account are burns, their fee is 0.
     public let minting : ICRC1.Account = {
@@ -18,7 +19,7 @@ module {
       subaccount = null;
     };
     public let bal = Map.empty<Blob, Nat>();
-    let zero = Blob.fromVarArray(VarArray.repeat<Nat8>(0, 32));
+    let zero = VarArray.repeat<Nat8>(0, 32).toBlob();
     func k(a : ICRC1.Account) : Blob {
       let s = switch (a.subaccount) { case (?s) s; case null zero };
       (debug_show (a.owner, s)).encodeUtf8();
@@ -29,6 +30,7 @@ module {
     };
     public func set(a : ICRC1.Account, n : Nat) { bal.add(k(a), n) };
     public func mint(a : ICRC1.Account, n : Nat) = set(a, get(a) + n);
+    /// Deposit account of the user `p`.
     public func dep(p : Principal) : ICRC1.Account = {
       owner = own;
       subaccount = ?ICRC84.toSubaccount(p);

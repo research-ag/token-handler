@@ -1,3 +1,5 @@
+// Traps and rejects that need real Wasm: the interpreter stops at the first trap and never runs `finally`,
+// and it cannot produce rejects of the system.
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 
@@ -5,22 +7,41 @@ import TokenHandler "../src";
 import TokenHandlerContext "../src/TokenHandlerContext";
 import ICRC1 "../src/icrc1-api";
 
-// Needs real Wasm: the interpreter stops at the first trap and never runs `finally`.
-// The ledger functions are methods of this actor, `run` is called through a message so that its traps are contained.
+// The ledger functions are methods of this actor. `run` is called through a message so that its traps are contained.
 persistent actor Test {
+  type Operation = {
+    #notify;
+    #trigger;
+    #withdraw;
+    #withdrawFromPool;
+    #allowance;
+    #fetchFee;
+    #creditUser;
+    #debitUser;
+    #pause;
+    #unpause;
+  };
+
   let user = Principal.fromBlob("\01");
-  let to : ICRC1.Account = {
+  let external : ICRC1.Account = {
     owner = Principal.fromBlob("\02");
     subaccount = null;
   };
   var trapOnLog = false;
+  var ledgerFee = 5;
+  var ledgerCalls = 0;
 
-  public func fee() : async Nat { 5 };
-  public func balance_of(_ : ICRC1.Account) : async Nat { 100 };
+  public func fee() : async Nat { ledgerCalls += 1; ledgerFee };
+  public func balance_of(_ : ICRC1.Account) : async Nat {
+    ledgerCalls += 1;
+    100;
+  };
   public func transfer(_ : ICRC1.TransferArgs) : async ICRC1.TransferResult {
+    ledgerCalls += 1;
     #Ok 1;
   };
   public func transfer_from(_ : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
+    ledgerCalls += 1;
     #Ok 1;
   };
 
@@ -29,49 +50,119 @@ persistent actor Test {
     initialFee = 5;
     triggerOnNotifications = false;
   });
-  transient let ctx = TokenHandlerContext.new(
-    handler,
-    { fee; balance_of; transfer; transfer_from },
-    func(_, e) {
-      switch e {
-        case (#locked _) {};
-        case _ if (trapOnLog) Runtime.trap("trap in log");
-      };
-    },
-  );
+  func log(_ : Principal, e : TokenHandler.LogEvent) {
+    switch e {
+      case (#locked _) {};
+      case _ if (trapOnLog) Runtime.trap("trap in log");
+    };
+  };
+  transient let ctx = TokenHandlerContext.new(handler, { fee; balance_of; transfer; transfer_from }, log);
+  // the same handler with a ledger that the system rejects all calls to
+  func ctxWithLedger(ledger : Text) : TokenHandler.TokenHandlerContext = TokenHandlerContext.new(handler, TokenHandler.buildLedgerApi(Principal.fromText(ledger)), log);
 
-  public func run(op : { #notify; #trigger; #withdraw; #allowance }) : async () {
+  public func run(op : Operation) : async () {
     switch op {
       case (#notify) ignore await* handler.notify(user, ctx);
       case (#trigger) await* handler.trigger(1, ctx);
-      case (#withdraw) ignore await* handler.withdrawFromCredit(user, to, 50, null, ctx);
-      case (#allowance) ignore await* handler.depositFromAllowance(user, to, 7, null, ctx);
+      case (#withdraw) ignore await* handler.withdrawFromCredit(user, external, 50, null, ctx);
+      case (#withdrawFromPool) ignore await* handler.withdrawFromPool(external, 50, null, ctx);
+      case (#allowance) ignore await* handler.depositFromAllowance(user, external, 7, null, ctx);
+      case (#fetchFee) ignore await* handler.fetchFee(ctx);
+      case (#creditUser) ignore handler.creditUser(user, 1, ctx);
+      case (#debitUser) ignore handler.debitUser(user, 1, ctx);
+      case (#pause) handler.pauseNotifications();
+      case (#unpause) handler.unpauseNotifications();
     };
   };
 
-  func trapped(op : { #notify; #trigger; #withdraw; #allowance }) : async* Bool {
+  func traps(op : Operation) : async* Bool {
+    try { await run(op); false } catch _ true;
+  };
+
+  func trapsInLog(op : Operation) : async* Bool {
     trapOnLog := true;
-    let r = try { await run(op); false } catch _ true;
+    let r = await* traps(op);
     trapOnLog := false;
     r;
   };
 
-  public func runTests() : async () {
-    assert await* trapped(#notify);
+  // A trap after the response of the ledger does not undo the bookkeeping.
+  func testTrapsInLog() : async* () {
+    assert await* trapsInLog(#notify);
     assert handler.state().users.locked == 0; // released by `finally`
     await run(#notify);
     assert handler.userCredit(user) == 95;
 
-    assert await* trapped(#trigger);
+    assert await* trapsInLog(#trigger);
     let s = handler.state();
     assert (s.users.locked, s.balance.underway, s.balance.deposited, s.balance.consolidated) == (0, 0, 0, 95);
 
-    assert await* trapped(#withdraw);
+    assert await* trapsInLog(#withdraw);
     assert handler.userCredit(user) == 45;
     assert handler.withdrawalManager.lockedFunds == 0 and handler.withdrawalManager.totalWithdrawn == 50;
 
-    assert await* trapped(#allowance);
+    assert await* trapsInLog(#allowance);
     assert handler.userCredit(user) == 52;
+
+    // the fee lock is released by `finally`, the next call goes to the ledger again
+    ledgerFee := 6;
+    assert await* trapsInLog(#fetchFee);
+    assert (await* handler.fetchFee(ctx)) == ?6;
+    assert handler.ledgerFee() == 6;
     assert handler.assertInvariant(ctx);
+  };
+
+  // The call did not reach the ledger: nothing was moved, everything is as before.
+  func testCleanRejects(ctxNoLedger : TokenHandler.TokenHandlerContext) : async* () {
+    assert (await* handler.withdrawFromCredit(user, external, 50, null, ctxNoLedger)) == #err(#CallIcrc1LedgerError);
+    assert handler.userCredit(user) == 52;
+    assert handler.debitUser(user, 20, ctx);
+    assert (await* handler.withdrawFromPool(external, 20, null, ctxNoLedger)) == #err(#CallIcrc1LedgerError);
+    assert handler.poolCredit() == 20;
+    assert handler.creditUser(user, 20, ctx);
+    assert handler.withdrawalManager.lockedFunds == 0;
+
+    assert (await* handler.depositFromAllowance(user, external, 7, null, ctxNoLedger)) == #err(#CallIcrc1LedgerError);
+    assert handler.userCredit(user) == 52;
+
+    await run(#notify);
+    await* handler.trigger(2, ctxNoLedger);
+    assert handler.trackedDeposit(user) == ?100; // not locked, will be tried again
+    assert handler.state().balance.underway == 0;
+
+    assert (await* handler.notify(user, ctxNoLedger)) == null;
+    assert (await* handler.fetchFee(ctxNoLedger)) == null;
+    assert handler.trackedDeposit(user) == ?100;
+
+    // the deposit is consolidated when the ledger works again
+    await run(#trigger);
+    assert handler.trackedDeposit(user) == ?0;
+    assert handler.debitUser(user, handler.userCredit(user) - 52, ctx);
+    ignore await* handler.withdrawFromPool(external, handler.poolCredit(), null, ctx);
+    assert handler.assertInvariant(ctx);
+  };
+
+  // A frozen handler makes no ledger calls. `notify` and `trigger` return, everything else that changes funds traps.
+  func testFrozen() : async* () {
+    await run(#notify); // `trigger` has something to do
+    handler.isFrozen_ := true;
+    let before = (handler.state(), ledgerCalls);
+    for (op in ([#withdraw, #withdrawFromPool, #allowance, #fetchFee, #creditUser, #debitUser, #pause, #unpause] : [Operation]).values()) {
+      if (not (await* traps(op))) Runtime.trap("must trap when frozen: " # debug_show op);
+    };
+    await run(#notify);
+    await run(#trigger);
+    assert (handler.state(), ledgerCalls) == before;
+
+    assert handler.unfreeze(ctx);
+    await run(#trigger);
+    assert handler.trackedDeposit(user) == ?0;
+  };
+
+  public func runTests() : async () {
+    await* testTrapsInLog();
+    await* testCleanRejects(ctxWithLedger("rrkah-fqaaa-aaaaa-aaaaq-cai")); // the canister does not exist
+    await* testCleanRejects(ctxWithLedger("aaaaa-aa")); // the canister does not have the method
+    await* testFrozen();
   };
 };

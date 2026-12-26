@@ -1,114 +1,108 @@
+// The full `state()` record across the life of a deposit.
 import Principal "mo:core/Principal";
 
 import TokenHandler "../src";
-import MockLedger "util/mock_ledger";
 import Util "util/common";
 
-// Tests asserting the full `state()` record across the deposit lifecycle.
-
-let DEBUG = false;
 let user1 = Principal.fromBlob("1");
-let account = { owner = Principal.fromBlob("o"); subaccount = null };
 
-// Block A: notify + consolidation, with a non-zero ledger fee and surcharge.
 do {
-  let mock_ledger = MockLedger.MockLedger(DEBUG, "state A");
-  let (handler, ctx, journal, _) = Util.createHandler(mock_ledger, false);
+  let { handler; ctx; journal; ledger; done } = await* Util.setup({
+    Util.defaults with name = "state";
+    fee = 3;
+    surcharge = 2;
+  });
 
-  ignore mock_ledger.fee_.stage_unlocked(?3);
-  ignore await* handler.fetchFee(ctx);
-  handler.setSurcharge(2, ctx);
-  assert journal.hasEvents([
-    #feeUpdated({ new = 3; old = 0; delta = 0 }),
-    #surchargeUpdated({ new = 2; old = 0 }),
-  ]);
+  // notify
+  ignore ledger.balance_.stage_unlocked(?20);
+  assert (await* handler.notify(user1, ctx)) == ?(20, 15);
+  let afterNotify = {
+    balance = {
+      deposited = 20;
+      underway = 0;
+      queued = 20;
+      consolidated = 0;
+      usableDeposit = (20 : Int, false);
+    };
+    flow = { consolidated = 0; withdrawn = 0 };
+    credit = { total = 17 : Int; pool = 2 : Int }; // user 15, surcharge 2
+    users = { queued = 1; locked = 0; total = 1 };
+    depositManager = {
+      paused = false;
+      totalConsolidated = 0;
+      totalCredited = 15;
+      funds = { deposited = 20; underway = 0; queued = 20 };
+    };
+    withdrawalManager = { totalWithdrawn = 0; lockedFunds = 0 };
+    feeManager = { ledger = 3; deposit = 5; surcharge = 2; outstandingFees = 3 };
+  };
+  assert handler.state() == afterNotify;
 
-  // notify deposit of 10 (credit = 10 - fee - surcharge = 5)
-  ignore mock_ledger.balance_.stage_unlocked(?10);
-  assert (await* handler.notify(user1, ctx)) == ?(10, 5);
-  assert journal.hasEvents([
-    #newDeposit({ creditInc = 5; depositInc = 10; ledgerFee = 3; surcharge = 2 }),
-  ]);
+  // consolidation underway
+  let i = ledger.transfer_.stage(?#Ok 0);
+  let f = async { await* handler.trigger(1, ctx) };
+  await* ledger.transfer_.wait(i, #called);
+  let underway = { deposited = 20; underway = 20; queued = 0 };
+  assert handler.state() == {
+    afterNotify with
+    balance = { afterNotify.balance with underway = 20; queued = 0 };
+    users = { queued = 1; locked = 1; total = 1 };
+    depositManager = { afterNotify.depositManager with funds = underway };
+  };
 
-  let s1 = handler.state();
-  assert s1.balance.deposited == 10;
-  assert s1.balance.underway == 0;
-  assert s1.balance.queued == 10;
-  assert s1.balance.consolidated == 0;
-  assert s1.flow.consolidated == 0;
-  assert s1.flow.withdrawn == 0;
-  assert s1.credit.total == 7; // user credit 5 + handler pool (surcharge) 2
-  assert s1.credit.pool == 2;
-  assert s1.users.queued == 1;
-  assert s1.users.locked == 0;
-  assert s1.users.total == 1;
+  // consolidation done
+  ledger.transfer_.release(i);
+  await f;
+  let s = handler.state();
+  assert s.balance == {
+    deposited = 0;
+    underway = 0;
+    queued = 0;
+    consolidated = 17;
+    usableDeposit = (0 : Int, false);
+  };
+  assert s.flow == { consolidated = 17; withdrawn = 0 };
+  assert s.credit == { total = 17; pool = 2 };
+  assert s.users == { queued = 0; locked = 0; total = 1 };
+  assert s.feeManager.outstandingFees == 0;
 
-  // consolidate
-  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 0);
-  await* handler.trigger(1, ctx);
-  assert journal.hasEvents([
-    #consolidated({ credited = 7; deducted = 10; fee = 3 }),
-  ]);
+  // withdrawal underway
+  let j = ledger.transfer_.stage(?#Ok 1);
+  let g = async {
+    await* handler.withdrawFromCredit(user1, Util.external(), 10, null, ctx);
+  };
+  await* ledger.transfer_.wait(j, #called);
+  assert handler.state().withdrawalManager == {
+    totalWithdrawn = 0;
+    lockedFunds = 10;
+  };
+  assert handler.state().credit == { total = 7; pool = 2 };
 
-  let s2 = handler.state();
-  assert s2.balance.deposited == 0;
-  assert s2.balance.underway == 0;
-  assert s2.balance.queued == 0;
-  assert s2.balance.consolidated == 7;
-  assert s2.flow.consolidated == 7;
-  assert s2.flow.withdrawn == 0;
-  assert s2.credit.total == 7;
-  assert s2.credit.pool == 2;
-  assert s2.users.queued == 0;
-  assert s2.users.locked == 0;
-  assert s2.users.total == 1;
+  // withdrawal done
+  ledger.transfer_.release(j);
+  assert (await g) == #ok(1, 5);
+  let t = handler.state();
+  assert t.withdrawalManager == { totalWithdrawn = 8; lockedFunds = 0 };
+  assert t.flow == { consolidated = 17; withdrawn = 8 };
+  assert t.balance.consolidated == 9;
+  assert t.credit == { total = 9; pool = 4 };
 
-  assert not handler.isFrozen();
+  assert journal.matchesBooks();
+  done();
 };
 
-// Block B: withdrawal from consolidated credit updates flow/withdrawn fields.
+// The part of the deposits that can be consolidated follows the ledger fee.
 do {
-  let mock_ledger = MockLedger.MockLedger(DEBUG, "state B");
-  let (handler, ctx, journal, _) = Util.createHandler(mock_ledger, false);
-
-  // fee = 0, surcharge = 0
-  ignore mock_ledger.balance_.stage_unlocked(?20);
-  assert (await* handler.notify(user1, ctx)) == ?(20, 20);
-  assert journal.hasEvents([
-    #newDeposit({
-      creditInc = 20;
-      depositInc = 20;
-      ledgerFee = 0;
-      surcharge = 0;
-    }),
-  ]);
-
-  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 0);
-  await* handler.trigger(1, ctx);
-  assert journal.hasEvents([
-    #consolidated({ credited = 20; deducted = 20; fee = 0 }),
-  ]);
-
-  // withdraw 5 from the user's (consolidated) credit
-  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 1);
-  assert (await* handler.withdrawFromCredit(user1, account, 5, null, ctx)) == #ok(1, 5);
-  assert journal.hasEvents([
-    #locked(5),
-    #withdraw({ amount = 5; withdrawn = 5; surcharge = 0; to = account }),
-  ]);
-
-  let s = handler.state();
-  assert s.balance.deposited == 0;
-  assert s.balance.underway == 0;
-  assert s.balance.queued == 0;
-  assert s.balance.consolidated == 15; // totalConsolidated 20 - totalWithdrawn 5
-  assert s.flow.consolidated == 20;
-  assert s.flow.withdrawn == 5;
-  assert s.credit.total == 15;
-  assert s.credit.pool == 0;
-  assert s.users.queued == 0;
-  assert s.users.locked == 0;
-  assert s.users.total == 1;
-
-  assert not handler.isFrozen();
+  let { handler; ctx; journal; ledger; done } = await* Util.setup({
+    Util.defaults with name = "usable deposit";
+    fee = 3;
+  });
+  ignore ledger.balance_.stage_unlocked(?10);
+  assert (await* handler.notify(user1, ctx)) == ?(10, 7);
+  assert handler.state().balance.usableDeposit == (10, false);
+  ignore ledger.fee_.stage_unlocked(?10);
+  ignore await* handler.fetchFee(ctx);
+  assert handler.state().balance.usableDeposit == (0, true);
+  assert journal.matchesBooks();
+  done();
 };

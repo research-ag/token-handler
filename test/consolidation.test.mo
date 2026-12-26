@@ -1,44 +1,33 @@
+// Transfers of deposits to the main account: trigger, triggerOnNotifications, resolveConsolidation.
+import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
-import TokenHandler "../src";
 
-import MockLedger "util/mock_ledger";
+import TokenHandler "../src";
+import Sim "util/sim_ledger";
 import Util "util/common";
 
-let DEBUG = false;
 let user1 = Principal.fromBlob("1");
 let user2 = Principal.fromBlob("2");
 let user3 = Principal.fromBlob("3");
 
-// Tests with triggerOnNotifications off
+// Fee changes and concurrent calls of `trigger`.
 do {
-  let mock_ledger = MockLedger.MockLedger(DEBUG, "triggerOnNotifications off");
-  let (handler, ctx, journal, state) = Util.createHandler(mock_ledger, false);
-
-  // update fee first time
-  ignore mock_ledger.fee_.stage_unlocked(?3);
-  ignore await* handler.fetchFee(ctx);
-  assert handler.ledgerFee() == 3;
-  assert journal.hasEvents([
-    #feeUpdated({ new = 3; old = 0; delta = 0 }),
-  ]);
-
-  // update surcharge
-  handler.setSurcharge(2, ctx);
-  assert handler.surcharge() == 2;
-  assert journal.hasEvents([
-    #surchargeUpdated({ new = 2; old = 0 }),
-  ]);
+  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+    Util.defaults with name = "trigger";
+    fee = 3;
+    surcharge = 2;
+  });
 
   // increase fee while deposit is being consolidated (implicitly)
   // scenario 1: old_ledger_fee < deposit <= new_ledger_fee
   // consolidation should fail
-  ignore mock_ledger.balance_.stage_unlocked(?10);
+  ignore ledger.balance_.stage_unlocked(?10);
   assert (await* handler.notify(user1, ctx)) == ?(10, 5);
   assert journal.hasEvents([
     #newDeposit { creditInc = 5; depositInc = 10; ledgerFee = 3; surcharge = 2 },
   ]);
   assert state() == (10, 0, 1);
-  ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 10 }));
+  ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 10 }));
   await* handler.trigger(1, ctx);
   assert handler.userCredit(user1) == 5; // credit has not been corrected after consolidation
   assert state() == (10, 0, 1);
@@ -49,13 +38,13 @@ do {
   // increase fee while deposit is being consolidated (implicitly)
   // scenario 2: old_ledger_fee < new_ledger_fee < deposit
   // consolidation should fail
-  ignore mock_ledger.balance_.stage_unlocked(?20);
+  ignore ledger.balance_.stage_unlocked(?20);
   assert (await* handler.notify(user1, ctx)) == ?(10, 10);
   assert journal.hasEvents([
     #depositInc(10),
   ]);
   assert state() == (20, 0, 1);
-  ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 15 }));
+  ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 15 }));
   await* handler.trigger(1, ctx);
   assert handler.userCredit(user1) == 15; // credit has not been corrected after consolidation
   assert state() == (20, 0, 1); // consolidation failed without updated deposit
@@ -75,8 +64,8 @@ do {
   assert handler.userCredit(user1) == 3; // initial credit
   assert journal.hasEvents([]);
   assert state() == (20, 0, 1);
-  ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 100 }));
-  ignore mock_ledger.fee_.stage_unlocked(?100);
+  ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 100 }));
+  ignore ledger.fee_.stage_unlocked(?100);
   let f1 = async { await* handler.trigger(1, ctx) };
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
@@ -90,15 +79,15 @@ do {
   // increase fee while deposit is being consolidated (explicitly)
   // scenario 2: old_fee < new_fee < deposit
   // consolidation should fail, deposit and credit should not change
-  ignore mock_ledger.fee_.stage_unlocked(?5);
+  ignore ledger.fee_.stage_unlocked(?5);
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
     #feeUpdated({ new = 5; old = 100; delta = -95 }),
   ]);
 
   assert state() == (20, 0, 1);
-  ignore mock_ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 6 }));
-  ignore mock_ledger.fee_.stage_unlocked(?6);
+  ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 6 }));
+  ignore ledger.fee_.stage_unlocked(?6);
   let f2 = async { await* handler.trigger(1, ctx) };
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
@@ -114,7 +103,7 @@ do {
   //
   // We are only staging one transfer response, despite two trigger calls below.
   // We are thereby asserting that only the first trigger call will call transfer().
-  ignore mock_ledger.transfer_.stage_unlocked(?#Ok 42);
+  ignore ledger.transfer_.stage_unlocked(?#Ok 42);
   let f3 = async { await* handler.trigger(1, ctx) };
   let f4 = async { await* handler.trigger(1, ctx) };
   await f3;
@@ -125,33 +114,21 @@ do {
     #consolidated({ credited = 14; deducted = 20; fee = 6 }),
   ]);
 
-  assert not handler.isFrozen();
+  done();
 };
 
-// Tests with triggerOnNotifications on
-// Check whether the consolidation planned after the notification is successful
+// With triggerOnNotifications the consolidation starts after the notification.
 do {
-  let mock_ledger = MockLedger.MockLedger(DEBUG, "triggerOnNotifications on");
-  let (handler, ctx, journal, state) = Util.createHandler(mock_ledger, true);
-
-  // update fee first time
-  ignore mock_ledger.fee_.stage_unlocked(?5);
-  ignore await* handler.fetchFee(ctx);
-  assert handler.fee(#deposit) == 5;
-  assert journal.hasEvents([
-    #feeUpdated({ new = 5; old = 0; delta = 0 }),
-  ]);
-
-  // update surcharge
-  handler.setSurcharge(2, ctx);
-  assert handler.surcharge() == 2;
-  assert journal.hasEvents([
-    #surchargeUpdated({ new = 2; old = 0 }),
-  ]);
+  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+    Util.defaults with name = "trigger on notifications";
+    fee = 5;
+    surcharge = 2;
+    triggerOnNotifications = true;
+  });
 
   // notify with balance > fee
-  ignore mock_ledger.balance_.stage_unlocked(?8);
-  let i = mock_ledger.transfer_.stage_unlocked(?#Ok 42);
+  ignore ledger.balance_.stage_unlocked(?8);
+  let i = ledger.transfer_.stage_unlocked(?#Ok 42);
   assert (await* handler.notify(user1, ctx)) == ?(8, 1);
   assert state() == (8, 0, 1);
   assert journal.hasEvents([
@@ -159,7 +136,7 @@ do {
   ]);
 
   // Wait until the ledger has responded
-  await* mock_ledger.transfer_.wait(i, #responded);
+  await* ledger.transfer_.wait(i, #responded);
 
   assert state() == (0, 3, 0); // consolidation successful
   await async (); // the event is logged after the self-call has returned
@@ -167,31 +144,91 @@ do {
     #consolidated({ credited = 3; deducted = 8; fee = 5 }),
   ]);
 
-  assert not handler.isFrozen();
+  done();
 };
 
+// The ledger rejects the call: the outcome is unknown. The user stays locked
+// until the administrator has found out what happened.
 do {
-  let ledger = MockLedger.MockLedger(DEBUG, "");
-  // fresh handler
-  let (handler, ctx, journal, state) = Util.createHandler(ledger, false);
-  // stage a response
-  let i = ledger.fee_.stage(?5);
-  // trigger call
-  let fut1 = async { await* handler.fetchFee(ctx) };
-  // wait for call to arrive
-  await* ledger.fee_.wait(i, #called);
-  // trigger second call
-  assert (await* handler.fetchFee(ctx)) == null;
-  // release response
-  ledger.fee_.release(i);
-  assert (await fut1) == ?5;
-  assert journal.hasEvents([
-    #feeUpdated({ new = 5; old = 0; delta = 0 }),
-  ]);
+  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+    Util.defaults with name = "unknown outcome";
+    fee = 5;
+    surcharge = 1;
+  });
 
-  // stage a response and release it immediately
+  // nothing to resolve: unknown user, user without a consolidation underway
+  assert not handler.resolveConsolidation(user1, null, ctx);
   ignore ledger.balance_.stage_unlocked(?20);
-  assert (await* handler.notify(user1, ctx)) == ?(20, 15); // (deposit, credit)
+  assert (await* handler.notify(user1, ctx)) == ?(20, 14);
+  assert not handler.resolveConsolidation(user1, null, ctx);
+  assert not handler.resolveConsolidation(user1, ?5, ctx);
+  // locked by a notification, not by a consolidation
+  let i = ledger.balance_.stage(?20);
+  let f = async { await* handler.notify(user1, ctx) };
+  await* ledger.balance_.wait(i, #called);
+  assert not handler.resolveConsolidation(user1, null, ctx);
+  assert not handler.resolveConsolidation(user1, ?5, ctx);
+  ledger.balance_.release(i);
+  assert (await f) == ?(0, 0);
+  assert journal.hasEvents([#newDeposit({ creditInc = 14; depositInc = 20; ledgerFee = 5; surcharge = 1 })]);
+
+  func triggerUnknown(index : Nat) : async* () {
+    ignore ledger.transfer_.stage_unlocked(null);
+    await* handler.trigger(1, ctx);
+    assert handler.trackedDeposit(user1) == null;
+    assert state() == (20, 0, 1);
+    assert handler.state().balance.underway == 20;
+    assert journal.hasEvents([
+      #error("Consolidation outcome unknown: " # debug_show { p = user1; deposit = 20; fee = 5; message = "Response rejected. Method name: unknown outcome transfer. Index: " # index.toText() # "." })
+    ]);
+  };
+
+  // not executed: the deposit is queued again
+  await* triggerUnknown(0);
+  assert (await* handler.notify(user1, ctx)) == null; // locked
+  await* handler.trigger(1, ctx); // not picked again
+  assert handler.resolveConsolidation(user1, null, ctx);
+  assert handler.trackedDeposit(user1) == ?20;
+  assert handler.state().balance.underway == 0;
+  assert state() == (20, 0, 1);
+
+  // executed
+  await* triggerUnknown(1);
+  assert not handler.resolveConsolidation(user1, ?21, ctx); // fee > deposit
+  assert not handler.resolveConsolidation(user2, ?5, ctx);
+  assert handler.resolveConsolidation(user1, ?5, ctx);
+  assert handler.trackedDeposit(user1) == ?0;
+  assert state() == (0, 15, 0);
+  assert handler.userCredit(user1) == 14;
+  assert handler.handlerCredit() == 1;
+  assert journal.hasEvents([#consolidated({ credited = 15; deducted = 20; fee = 5 })]);
+  assert not handler.resolveConsolidation(user1, ?5, ctx);
+
+  done();
+};
+
+// After a BadFee response the same deposit is tried again with the new fee.
+do {
+  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+    Util.defaults with name = "retry with new fee";
+    fee = 5;
+  });
+  ignore ledger.balance_.stage_unlocked(?20);
+  assert (await* handler.notify(user1, ctx)) == ?(20, 15);
+  ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 7 }));
+  ignore ledger.transfer_.stage_unlocked(?#Ok 1);
+  await* handler.trigger(2, ctx);
+  assert ledger.lastTransfer() == ?{
+    from_subaccount = ?TokenHandler.toSubaccount(user1);
+    to = Util.main();
+    amount = 13;
+    fee = ?7;
+    memo = null;
+    created_at_time = null;
+  };
+  assert state() == (0, 13, 0);
+  assert handler.userCredit(user1) == 15;
+  assert handler.handlerCredit() == -2; // the pool pays the higher fee
   assert journal.hasEvents([
     #newDeposit({
       creditInc = 15;
@@ -199,40 +236,36 @@ do {
       ledgerFee = 5;
       surcharge = 0;
     }),
+    #feeUpdated({ new = 7; old = 5; delta = 2 }),
+    #consolidated({ credited = 13; deducted = 20; fee = 7 }),
   ]);
-  assert state() == (20, 0, 1);
-  ignore ledger.transfer_.stage_unlocked(null); // explicit reject by the ledger, outcome unknown
-  await* handler.trigger(1, ctx);
-  assert handler.trackedDeposit(user1) == null; // stays locked
-  assert journal.hasEvents([
-    #error("Consolidation outcome unknown: " # debug_show { p = user1; deposit = 20; fee = 5; message = "Response rejected. Method name:  transfer. Index: 0." })
-  ]);
-  // the operator finds that nothing was transferred
-  assert handler.resolveConsolidation(user1, null, ctx);
-  assert state() == (20, 0, 1);
-  ignore ledger.transfer_.stage_unlocked(?(#Ok 0));
-  await* handler.trigger(1, ctx);
-  assert journal.hasEvents([
-    #consolidated({ credited = 15; deducted = 20; fee = 5 }),
-  ]);
-  assert state() == (0, 15, 0);
-
-  assert not handler.isFrozen();
+  done();
 };
 
-// Multiple consolidations trigger
+// A deposit that the ledger refuses to transfer does not block smaller deposits.
 do {
-  let ledger = MockLedger.MockLedger(DEBUG, "Multiple consolidations trigger");
-  // fresh handler
-  let (handler, ctx, journal, state) = Util.createHandler(ledger, false);
-
-  // update fee first time
-  ignore ledger.fee_.stage_unlocked(?5);
+  let ledger = Sim.Sim(Util.own(), 1);
+  let { handler; ctx; journal } = Util.createHandler(ledger, false);
   ignore await* handler.fetchFee(ctx);
-  assert handler.fee(#deposit) == 5;
-  assert journal.hasEvents([
-    #feeUpdated({ new = 5; old = 0; delta = 0 }),
-  ]);
+  ledger.mint(ledger.dep(user1), 1000);
+  ignore await* handler.notify(user1, ctx);
+  ledger.mint(ledger.dep(user2), 500);
+  ignore await* handler.notify(user2, ctx);
+  ledger.set(ledger.dep(user1), 0);
+  await* handler.trigger(3, ctx);
+  assert ledger.get(ledger.dep(user2)) == 0;
+  assert handler.trackedDeposit(user1) == ?1000;
+  assert handler.trackedDeposit(user2) == ?0;
+  assert handler.state().users.locked == 0;
+  assert journal.matchesBooks();
+};
+
+// Order and number of the consolidations of several users.
+do {
+  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+    Util.defaults with name = "several users";
+    fee = 5;
+  });
 
   // user1 notify with balance > fee
   ignore ledger.balance_.stage_unlocked(?6);
@@ -313,31 +346,27 @@ do {
   do {
     let i = ledger.transfer_.stage_unlocked(?(#Ok 0));
     let j = ledger.transfer_.stage_unlocked(null);
-    let k = ledger.transfer_.stage_unlocked(?(#Ok 0));
+    // there is no response for a third call, it would trap
     await* handler.trigger(10, ctx);
-    assert ((ledger.transfer_.state(i), ledger.transfer_.state(j), ledger.transfer_.state(k))) == (#responded, #responded, #staged);
+    assert (ledger.transfer_.state(i), ledger.transfer_.state(j)) == (#responded, #responded);
     assert state() == (14, 16, 2); // only user2 deposit consolidated
     assert journal.hasEvents([
       #consolidated({ credited = 5; deducted = 10; fee = 5 }),
-      #error("Consolidation outcome unknown: " # debug_show { p = user3; deposit = 8; fee = 5; message = "Response rejected. Method name: Multiple consolidations trigger transfer. Index: " # debug_show j # "." }),
+      #error("Consolidation outcome unknown: " # debug_show { p = user3; deposit = 8; fee = 5; message = "Response rejected. Method name: several users transfer. Index: " # debug_show j # "." }),
     ]);
   };
 
-  assert not handler.isFrozen();
+  done();
 };
 
 // Ledger fee changes while a successful consolidation is underway.
 // The transfer was made with the old fee, but the fee reserved for the deposit
 // has already been adjusted to the new fee. The difference goes back to the handler pool.
 do {
-  let ledger = MockLedger.MockLedger(DEBUG, "fee change during consolidation");
-  let (handler, ctx, journal, state) = Util.createHandler(ledger, false);
-
-  ignore ledger.fee_.stage_unlocked(?5);
-  ignore await* handler.fetchFee(ctx);
-  assert journal.hasEvents([
-    #feeUpdated({ new = 5; old = 0; delta = 0 }),
-  ]);
+  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+    Util.defaults with name = "fee change during consolidation";
+    fee = 5;
+  });
 
   // scenario 1: fee decreases
   ignore ledger.balance_.stage_unlocked(?20);
@@ -403,5 +432,5 @@ do {
     #consolidated({ credited = 17; deducted = 20; fee = 3 }),
   ]);
 
-  assert not handler.isFrozen();
+  done();
 };
