@@ -39,6 +39,8 @@ persistent actor Test {
   var rejectTransfer = false;
   /// The fee of the ledger.
   var ledgerFee = 5;
+  /// The latest event.
+  var lastEvent : ?TokenHandler.LogEvent = null;
   /// Number of calls that the ledger received.
   var ledgerCalls = 0;
 
@@ -70,6 +72,7 @@ persistent actor Test {
   });
   /// Log function that traps if `trapOnLog` is set. It never traps for `#locked`, which is logged before the ledger call.
   func log(_ : Principal, e : TokenHandler.LogEvent) {
+    lastEvent := ?e;
     switch e {
       case (#locked _) {};
       case _ if (trapOnLog) Runtime.trap("trap in log");
@@ -190,6 +193,7 @@ persistent actor Test {
   /// The call did not reach the ledger: nothing was moved, everything is as before.
   func testCleanRejects(ctxNoLedger : TokenHandler.TokenHandlerContext) : async* () {
     assert (await* handler.withdrawFromCredit(user, external, 50, null, ctxNoLedger)) == #err(#CallIcrc1LedgerError);
+    assert lastEvent == ?#locked(-50);
     assert handler.userCredit(user) == 52;
     assert handler.debitUser(user, 20, ctx);
     assert (await* handler.withdrawFromPool(external, 20, null, ctxNoLedger)) == #err(#CallIcrc1LedgerError);
@@ -204,6 +208,10 @@ persistent actor Test {
     await* handler.trigger(2, ctxNoLedger);
     assert handler.trackedDeposit(user) == ?100; // not locked, will be tried again
     assert handler.state().balance.underway == 0;
+    // stops after the first failed call. The invariant is checked once in each round and once at the end
+    var checks = 0;
+    await* handler.trigger(5, { ctxNoLedger with assertInvariant = func() : Bool { checks += 1; true } });
+    assert checks == 2;
 
     assert (await* handler.notify(user, ctxNoLedger)) == null;
     assert (await* handler.fetchFee(ctxNoLedger)) == null;
@@ -215,6 +223,33 @@ persistent actor Test {
     assert handler.debitUser(user, handler.userCredit(user) - 52, ctx);
     ignore await* handler.withdrawFromPool(external, handler.poolCredit(), null, ctx);
     assert handler.assertInvariant(ctx);
+  };
+
+  /// The message queue is full, so not even the self-call can be sent: nothing was moved, everything is as before.
+  func testFullQueue() : async* () {
+    await run(#notify);
+    assert handler.debitUser(user, 10, ctx); // for the withdrawal from the pool
+    let before = (handler.state(), handler.userCredit(user), handler.poolCredit(), ledgerCalls);
+    for (op in ([#withdraw, #withdrawFromPool, #allowance, #trigger] : [Operation]).values()) await runWithFullQueue(op);
+    assert (handler.state(), handler.userCredit(user), handler.poolCredit(), ledgerCalls) == before;
+    assert handler.creditUser(user, 10, ctx);
+    assert handler.unresolvedWithdrawals() == [] and handler.unresolvedConsolidations() == [] and handler.unresolvedAllowanceDeposits() == [];
+    await run(#trigger);
+    assert handler.trackedDeposit(user) == ?0;
+  };
+
+  /// Runs one operation while no more messages can be sent. Traps if a transfer does not return #CallIcrc1LedgerError.
+  public func runWithFullQueue(op : Operation) : async () {
+    var sent = 0;
+    try { while (sent < 2000) { ignore async (); sent += 1 } } catch _ {};
+    assert sent < 2000;
+    switch op {
+      case (#withdraw) assert (await* handler.withdrawFromCredit(user, external, 50, null, ctx)) == #err(#CallIcrc1LedgerError);
+      case (#withdrawFromPool) assert (await* handler.withdrawFromPool(external, 10, null, ctx)) == #err(#CallIcrc1LedgerError);
+      case (#allowance) assert (await* handler.depositFromAllowance(user, external, 7, null, ctx)) == #err(#CallIcrc1LedgerError);
+      case (#trigger) await* handler.trigger(1, ctx);
+      case _ Runtime.trap("not a transfer");
+    };
   };
 
   /// A frozen handler makes no ledger calls. `notify` and `trigger` return, everything else that changes funds traps.
@@ -239,6 +274,7 @@ persistent actor Test {
     await* testTrapsInLog();
     await* testCleanRejects(ctxWithLedger("rrkah-fqaaa-aaaaa-aaaaq-cai")); // the canister does not exist
     await* testCleanRejects(ctxWithLedger("aaaaa-aa")); // the canister does not have the method
+    await* testFullQueue();
     await* testFrozen();
     await* testUnknownOutcomes();
   };
