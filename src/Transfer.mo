@@ -16,13 +16,25 @@ module {
   };
 
   /// Classifies an error thrown by an update call. In doubt the answer is #unknown.
+  ///
+  /// Decision: we read the text of the message, although the system does not guarantee it.
+  ///
+  /// - Why: the error code #canister_error does not tell whether the callee ran. A stopped canister and a missing method
+  ///   have this code, and also a trap, which can happen after the transfer was committed.
+  /// - If a text changes: the answer becomes #unknown. Then nothing is refunded and an administrator has to settle the
+  ///   transfer. This costs work, but no funds.
+  /// - If a ledger imitates a text: it cannot do this with a reject, which has the code #canister_reject. The text of a
+  ///   trap is only a part of the message, which starts with "IC0503: ".
+  /// - Without the text: each withdrawal while the ledger is stopped for an upgrade, and each allowance deposit on a
+  ///   ledger without ICRC-2, would need an administrator.
+  ///
+  /// `classify.replica.test.mo` fails if one of these messages changes in PocketIC.
   public func classify(e : Error) : { #notCalled; #unknown : Text } {
     // the call could not be sent, or the system rejected it before the callee ran
     if (e.isCleanReject()) return #notCalled;
     let m = e.message();
     if (e.code() == #canister_error) {
-      // System messages for a callee that is stopped, stopping or lacks the method. They are not specified, if they
-      // change then we fall through to the safe side. A trap text cannot imitate them, it is prefixed with "IC0503: ".
+      // the callee is stopped or stopping, or it does not have the method (IC0536)
       let stopped = m.startsWith(#text "Canister ") and (m.endsWith(#text " is stopped") or m.endsWith(#text " is stopping"));
       if (stopped or m.startsWith(#text "IC0536: ")) return #notCalled;
     };
