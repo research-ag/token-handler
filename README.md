@@ -97,7 +97,10 @@ persistent actor class Service(ledger : Principal) = self {
 
 ```
 
-The [example](https://github.com/research-ag/token-handler/blob/main/example) is a simple implementation of the [ICRC-84](https://github.com/research-ag/icrc-84) standard for several ledgers.
+There are two complete [examples](https://github.com/research-ag/token-handler/tree/main/example) with tests and a walkthrough for a local network:
+
+- [shop.mo](https://github.com/research-ag/token-handler/blob/main/example/shop.mo): users make deposits, pay with their credit and withdraw the rest. Start here.
+- [icrc84.mo](https://github.com/research-ag/token-handler/blob/main/example/icrc84.mo): the [ICRC-84](https://github.com/research-ag/icrc-84) standard for several ledgers.
 
 ## Documentation
 

@@ -17,7 +17,10 @@
 - Rewrite the README and complete the API comments
 - Fix traps in `state()`, in the invariant check and after a fee change during a consolidation
 - Bump `core` to `2.6.2` and `icrc-84` to `0.1.4`; dev-dependency `async-test` to `0.1.0`
-- CI: build the example with the mops toolchain moc instead of dfx 0.23
+- Rewrite the ICRC-84 example: follow the standard for empty token lists, tokens without credit and error messages; only the admin can register tokens; refuse the anonymous principal; add functions to settle unknown outcomes and to unfreeze
+- Add an example of a shop, tests for the examples, and a README with a walkthrough
+- Replace dfx with mops and icp-cli
+- Remove the dev container
 
 ## 0.0.4
 

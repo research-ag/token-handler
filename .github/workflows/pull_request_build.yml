@@ -35,11 +35,16 @@ jobs:
       - name: Run tests
         run: mops test
 
-      - name: Build example
+      - name: Build examples
         working-directory: ./example
         run: |
           mops install
-          $(mops toolchain bin moc) $(mops sources) main.mo --idl -o icrc84_example.wasm
+          $(mops toolchain bin moc) $(mops sources) shop.mo -o shop.wasm
+          $(mops toolchain bin moc) $(mops sources) icrc84.mo --idl -o icrc84.wasm
+
+      - name: Test examples
+        working-directory: ./example
+        run: mops test replica
 
       - name: Make bin directory
         run: mkdir -p /home/runner/bin
@@ -53,7 +58,7 @@ jobs:
           chmod +x /home/runner/bin/didc
           echo "/home/runner/bin" >> $GITHUB_PATH
 
-      - name: Check did file of example
+      - name: Check did file of the ICRC-84 example
         working-directory: ./example
         run: |
-          didc check icrc84_example.did did/icrc-84.did
+          didc check icrc84.did did/icrc-84.did
