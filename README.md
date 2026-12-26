@@ -400,7 +400,8 @@ Locked users and withdrawals are taken over in the same way as from version 0.0.
 | FeeManager          | Surcharge and the ledger fees reserved for queued deposits                                            |
 | Data                | Registry with credit, deposit and lock of each user                                                   |
 | icrc84-helper       | Tracks the ledger fee, amounts include the fee, deposit accounts are given by principal               |
-| icrc1-agent         | Ledger calls that never throw, separates calls that were not executed from calls with unknown outcome |
+| Transfer            | Runs one transfer so that its bookkeeping cannot get lost, classifies failed calls                    |
+| icrc1-agent         | Ledger calls that never throw                                                                         |
 | icrc1-api           | Types of an ICRC-1 and ICRC-2 ledger                                                                  |
 
 Main dependencies (`types` and `icrc1-api` are used by most modules and left out):
@@ -432,6 +433,10 @@ flowchart TD
   D --> B
   AM --> B
   W --> B
+  D --> T[Transfer]
+  AM --> T
+  W --> T
+  B --> T
 ```
 
 ## Copyright

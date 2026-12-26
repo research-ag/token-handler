@@ -54,24 +54,20 @@ module {
     true;
   };
 
-  /// Removes credit from a user for a withdrawal. Returns false if the credit is too small.
-  /// It does not go to the pool, the caller must book it in `lockedFunds`.
-  public func burn(self : CreditManager, data : Data.Data<Principal>, p : Principal, amount : Nat) : Bool {
-    ignore self;
-    if (not data.entry(p).changeCredit(-amount)) return false;
-    true;
-  };
-
-  /// Returns credit to the pool after a withdrawal that was not executed.
-  public func changePool(self : CreditManager, amount : Nat) {
-    self.pool += amount;
-  };
-
-  /// Removes credit from the pool for a withdrawal. Returns false if the pool is too small.
+  /// Takes credit of a user, or of the pool if `p` is null, for a withdrawal. Returns false if it is too small.
   /// The caller must book it in `lockedFunds`.
-  public func burnPool(self : CreditManager, amount : Nat) : Bool {
-    if (amount > self.pool) return false;
-    self.pool -= amount;
-    true;
+  public func take(self : CreditManager, data : Data.Data<Principal>, p : ?Principal, amount : Nat) : Bool {
+    let ?user = p else {
+      if (amount > self.pool) return false;
+      self.pool -= amount;
+      return true;
+    };
+    data.entry(user).changeCredit(-amount);
+  };
+
+  /// Returns the credit after a withdrawal that was not executed. Must not trap.
+  public func giveBack(self : CreditManager, data : Data.Data<Principal>, p : ?Principal, amount : Nat) = switch p {
+    case (?user) ignore data.entry(user).changeCredit(amount);
+    case null self.pool += amount;
   };
 };

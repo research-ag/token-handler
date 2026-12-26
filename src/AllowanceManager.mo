@@ -10,6 +10,7 @@ import ICRC84Helper "icrc84-helper";
 
 import { Data; Entry } "Data";
 import FeeManager "FeeManager";
+import Transfer "Transfer";
 import Types "types";
 
 /// Deposits that the service draws from an allowance (ICRC-2).
@@ -86,64 +87,44 @@ module {
       creditAmount;
       surcharge = surcharge_;
     };
-    // true until the deposit is booked or known to have failed
-    var open = true;
 
-    // `finally` also runs if the code after the self-call traps, see WithdrawalManager.withdraw.
-    try {
-      // The self-call makes the ledger call and books its response, see WithdrawalManager.withdraw.
-      // Nothing is booked before the call: if the outcome is unknown then the books do not contain the transfer.
-      let res : ICRC1Agent.TransferFromResult = try {
-        await async {
-          let res = await* icrc84.draw(p, source, creditAmount + fee, ledgerFee, ctx);
-          switch (res) {
-            case (#ok _) { settle(self, data, deposit); open := false };
-            case (#err(#CallOutcomeUnknown _)) {};
-            case (#err _) open := false;
+    // Nothing is booked before the call: if the outcome is unknown then the books do not contain the transfer.
+    await* Transfer.run<ICRC1.TransferFromError, DepositFromAllowanceResponse>(
+      func() : async* ICRC1Agent.TransferFromResult {
+        await* icrc84.draw(p, source, creditAmount + fee, ledgerFee, ctx);
+      },
+      func(outcome) = if (outcome == #executed) settle(self, data, deposit),
+      func() = self.unresolved.add(id, deposit),
+      func(outcome) : async* DepositFromAllowanceResponse {
+        switch outcome {
+          case (#unknown message) {
+            let text = "Allowance deposit outcome unknown: " # debug_show {
+              id;
+              p;
+              source;
+              creditAmount;
+              surcharge = surcharge_;
+              message;
+            };
+            ctx.log(p, #error text);
+            throw Error.reject(text);
           };
-          res;
-        };
-      } catch (e) {
-        let failure = ICRC1Agent.classify(e);
-        // the self-call did not run
-        if (failure == #CallIcrc1LedgerError) open := false;
-        #err(failure);
-      };
-
-      switch (res) {
-        case (#ok txid) {
-          logDrawn(deposit, ctx);
-          #ok(creditAmount, txid);
-        };
-        case (#err(#CallOutcomeUnknown message)) {
-          let text = "Allowance deposit outcome unknown: " # debug_show {
-            id;
-            p;
-            source;
-            creditAmount;
-            surcharge = surcharge_;
-            message;
+          case (#executed txid) {
+            logDrawn(deposit, ctx);
+            #ok(creditAmount, txid);
           };
-          ctx.log(p, #error text);
-          throw Error.reject(text);
-        };
-        // the ledger reports its own fee, translate it to the allowance fee
-        case (#err(#BadFee { expected_fee })) {
-          if (await* icrc84.refreshFee(res, ledgerFee, ctx)) {
-            return #err(#GenericError { error_code = 0; message = "the ledger requires fee " # debug_show expected_fee # " for this source" });
+          case (#notCalled) #err(#CallIcrc1LedgerError);
+          // the ledger reports its own fee, translate it to the allowance fee
+          case (#refused(#BadFee { expected_fee })) {
+            if (await* icrc84.refreshFee(ledgerFee, ctx)) {
+              return #err(#GenericError { error_code = 0; message = "the ledger requires fee " # debug_show expected_fee # " for this source" });
+            };
+            #err(#BadFee { expected_fee = feeManager.fee(icrc84) });
           };
-          #err(#BadFee { expected_fee = feeManager.fee(icrc84) });
+          case (#refused error) #err(error);
         };
-        case (#err(#BadBurn x)) #err(#BadBurn x);
-        case (#err(#InsufficientFunds x)) #err(#InsufficientFunds x);
-        case (#err(#InsufficientAllowance x)) #err(#InsufficientAllowance x);
-        case (#err(#CreatedInFuture x)) #err(#CreatedInFuture x);
-        case (#err(#Duplicate x)) #err(#Duplicate x);
-        case (#err(#TemporarilyUnavailable)) #err(#TemporarilyUnavailable);
-        case (#err(#GenericError x)) #err(#GenericError x);
-        case (#err(#CallIcrc1LedgerError)) #err(#CallIcrc1LedgerError);
-      };
-    } finally if (open) self.unresolved.add(id, deposit);
+      },
+    );
   };
 
   /// Bookkeeping for an executed deposit. Must not trap.

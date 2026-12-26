@@ -8,6 +8,7 @@ import FeeManager "FeeManager";
 import ICRC1 "icrc1-api";
 import ICRC1Agent "icrc1-agent";
 import ICRC84Helper "icrc84-helper";
+import Transfer "Transfer";
 import Types "types";
 
 /// Deposits by a transfer to the deposit account of a user: detection (`notify`) and transfer to the main account
@@ -33,17 +34,8 @@ module {
     };
   };
 
-  /// Reasons why a consolidation failed.
-  public type ConsolidationError = ICRC1.TransferError or {
-    /// The ledger could not be called.
-    #CallIcrc1LedgerError;
-  };
-
   /// Events of this module.
   public type LogEvent = Types.DepositManagerLogEvent;
-
-  /// Result of a consolidation. `#ok` contains the transaction index.
-  public type TransferResponse = Result<Nat, ConsolidationError>;
 
   /// The state of this module.
   public type DepositManager = Types.DepositManager;
@@ -218,47 +210,28 @@ module {
     let deposit = entry.deposit();
     let fee = feeManager.ledgerFee(icrc84);
     self.underwayFunds += deposit;
-    // true until the consolidation is settled or released
-    var open = true;
+    let p = entry.key();
 
-    // `finally` also runs if the code after the self-call traps, see WithdrawalManager.withdraw.
-    try {
-      // The self-call makes the ledger call and books its response, see WithdrawalManager.withdraw.
-      let res : ICRC1Agent.TransferResult = try {
-        await async {
-          let res = await* icrc84.consolidate(entry.key(), deposit, fee, ctx);
-          switch (res) {
-            case (#ok _) {
-              settle(self, icrc84, data, feeManager, entry, deposit, fee);
-              open := false;
-            };
-            case (#err(#CallOutcomeUnknown _)) {};
-            case (#err _) { release(self, entry, deposit); open := false };
-          };
-          res;
+    await* Transfer.run<ICRC1.TransferError, ICRC1Agent.TransferResult>(
+      func() : async* ICRC1Agent.TransferResult {
+        await* icrc84.consolidate(p, deposit, fee, ctx);
+      },
+      func(outcome) = switch outcome {
+        case (#executed) settle(self, icrc84, data, feeManager, entry, deposit, fee);
+        case (#failed) release(self, entry, deposit);
+      },
+      func() = self.unresolved.add(p),
+      func(outcome) : async* ICRC1Agent.TransferResult {
+        switch outcome {
+          case (#executed _) logConsolidated(p, deposit, fee, ctx);
+          // both accounts belong to the service, so this is the fee of the ledger
+          case (#refused(#BadFee { expected_fee })) icrc84.setFee(expected_fee, ctx);
+          case (#unknown message) ctx.log(p, #error("Consolidation outcome unknown: " # debug_show { p; deposit; fee; message }));
+          case _ {};
         };
-      } catch (e) {
-        let failure = ICRC1Agent.classify(e);
-        // the self-call did not run
-        if (failure == #CallIcrc1LedgerError) {
-          release(self, entry, deposit);
-          open := false;
-        };
-        #err(failure);
-      };
-
-      icrc84.checkFee(res, ctx);
-      switch (res) {
-        case (#ok _) {
-          logConsolidated(entry.key(), deposit, fee, ctx);
-        };
-        case (#err(#CallOutcomeUnknown message)) {
-          ctx.log(entry.key(), #error("Consolidation outcome unknown: " # debug_show { p = entry.key(); deposit; fee; message }));
-        };
-        case (#err _) {};
-      };
-      res;
-    } finally if (open) self.unresolved.add(entry.key());
+        outcome;
+      },
+    );
   };
 
   /// Settles a consolidation whose outcome was unknown, after an operator looked it up on the ledger.
@@ -307,9 +280,9 @@ module {
       let result = await* consolidate(self, icrc84, data, feeManager, entry, ctx);
 
       switch (result) {
-        case (#ok _ or #err(#BadFee _)) {};
-        case (#err(#CallIcrc1LedgerError or #CallOutcomeUnknown _)) return;
-        case (#err _) refused.add(entry.key());
+        case (#executed _ or #refused(#BadFee _)) {};
+        case (#notCalled or #unknown _) return;
+        case (#refused _) refused.add(entry.key());
       };
     };
   };

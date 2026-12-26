@@ -70,34 +70,17 @@ module {
 
   /// Handles a #BadFee error for a transfer whose source or destination was chosen by a user.
   /// The reported fee is not necessarily the ledger fee. For example, a transfer to the minting account
-  /// has fee 0. Hence we ask the ledger for its fee. Same precondition as `checkFee`.
+  /// has fee 0. Hence we ask the ledger for its fee.
   /// Returns true if the tracked fee was right, i.e. the ledger wants a special fee for this transfer.
-  public func refreshFee(self : Ledger, res : TransferResult or DrawResult, usedFee : Nat, ctx : Types.TokenHandlerContext) : async* Bool {
-    switch (res) {
-      case (#err(#BadFee _)) {
-        if (self.fee != usedFee) return false; // was updated in the meantime
-        (await* loadFee(self, ctx)) == ?usedFee;
-      };
-      case _ false;
-    };
+  public func refreshFee(self : Ledger, usedFee : Nat, ctx : Types.TokenHandlerContext) : async* Bool {
+    if (self.fee != usedFee) return false; // was updated in the meantime
+    (await* loadFee(self, ctx)) == ?usedFee;
   };
 
   /// A subaccount that is not 32 bytes long makes the ledger trap when it decodes the call.
   public func isValidAccount(a : ICRC1.Account) : Bool = switch (a.subaccount) {
     case (?s) s.size() == 32;
     case null true;
-  };
-
-  /// Applies the fee reported in a #BadFee error. Only for transfers between accounts of the service.
-  /// Calls ctx.log and ctx.assertInvariant, hence must only be called after the bookkeeping of the transfer
-  /// has been committed.
-  public func checkFee(self : Ledger, res : TransferResult or DrawResult, ctx : Types.TokenHandlerContext) : () {
-    switch (res) {
-      case (#err(#BadFee { expected_fee })) {
-        setFee(self, expected_fee, ctx);
-      };
-      case _ {};
-    };
   };
 
   /// Fetches actual deposit for a principal from the ICRC1 ledger.

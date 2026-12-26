@@ -1,12 +1,11 @@
-import Error "mo:core/Error";
 import R "mo:core/Result";
-import Text "mo:core/Text";
 
 import ICRC1 "icrc1-api";
+import Transfer "Transfer";
 
 /// This module is built on top of icrc1-api.
 /// It wraps the ICRC1 ledger API calls in try-catch blocks
-/// and translates all async call errors into Error variants.
+/// and translates all async call errors into variants.
 /// The purpose is that higher level code does not have to deal with try-catch blocks.
 /// Higher level code can make calls to `async*` functions that are guaranteed to never throw.
 ///
@@ -16,46 +15,17 @@ import ICRC1 "icrc1-api";
 /// The `fee` argument is always required and passed on to the ledger.
 ///
 /// Errors returned by the ledger are passed on unchanged.
-/// If the call itself fails then `classify` decides whether the ledger can have executed the transfer.
+/// If the call itself fails then `Transfer.classify` decides whether the ledger can have executed the transfer.
 /// This module does not try to be smart about fees and does not try to auto-detect the ledger fee.
 /// It does not deal with race conditions and concurrency issues between ledger calls.
 ///
 /// This module is general-purpose. It is not specific to the TokenHandler.
 module {
-  /// Error of a transfer that has no response from the ledger, see `classify`.
-  public type CallFailure = {
-    /// The call was not executed by the ledger, nothing was transferred.
-    #CallIcrc1LedgerError;
-    /// The call failed but the ledger may have executed the transfer. The value is the error message.
-    #CallOutcomeUnknown : Text;
-  };
+  /// Outcome of an `icrc1_transfer` call.
+  public type TransferResult = Transfer.Outcome<ICRC1.TransferError>;
 
-  /// Classifies an error thrown by an update call. In doubt the answer is #CallOutcomeUnknown.
-  public func classify(e : Error) : CallFailure {
-    // the call could not be sent, or the system rejected it before the callee ran
-    if (e.isCleanReject()) return #CallIcrc1LedgerError;
-    let m = e.message();
-    if (e.code() == #canister_error) {
-      // System messages for a callee that is stopped, stopping or lacks the method. They are not specified, if they
-      // change then we fall through to the safe side. A trap text cannot imitate them, it is prefixed with "IC0503: ".
-      let stopped = m.startsWith(#text "Canister ") and (m.endsWith(#text " is stopped") or m.endsWith(#text " is stopping"));
-      if (stopped or m.startsWith(#text "IC0536: ")) return #CallIcrc1LedgerError;
-    };
-    // the callee ran: it may have rejected or trapped after it committed the transfer
-    #CallOutcomeUnknown(m);
-  };
-
-  /// Error of an `icrc1_transfer` call.
-  public type TransferError = ICRC1.TransferError or CallFailure;
-
-  /// Error of an `icrc2_transfer_from` call.
-  public type TransferFromError = ICRC1.TransferFromError or CallFailure;
-
-  /// Result of `transfer`. `#ok` contains the transaction index.
-  public type TransferResult = R.Result<Nat, TransferError>;
-
-  /// Result of `transfer_from`. `#ok` contains the transaction index.
-  public type TransferFromResult = R.Result<Nat, TransferFromError>;
+  /// Outcome of an `icrc2_transfer_from` call.
+  public type TransferFromResult = Transfer.Outcome<ICRC1.TransferFromError>;
 
   /// Result of `balance_of`.
   public type BalanceResult = R.Result<Nat, { #CallIcrc1LedgerError }>;
@@ -98,9 +68,12 @@ module {
       created_at_time = null;
     };
     try {
-      R.fromUpper(await api.transfer(args));
+      switch (await api.transfer(args)) {
+        case (#Ok txid) #executed txid;
+        case (#Err e) #refused e;
+      };
     } catch (e) {
-      #err(classify(e));
+      Transfer.classify(e);
     };
   };
 
@@ -124,9 +97,12 @@ module {
       created_at_time = null;
     };
     try {
-      R.fromUpper(await api.transfer_from(args));
+      switch (await api.transfer_from(args)) {
+        case (#Ok txid) #executed txid;
+        case (#Err e) #refused e;
+      };
     } catch (e) {
-      #err(classify(e));
+      Transfer.classify(e);
     };
   };
 };
