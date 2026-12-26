@@ -9,7 +9,7 @@ import TokenHandlerContext "../src/TokenHandlerContext";
 import ICRC1 "../src/internal/icrc1-api";
 
 /// The ledger functions are methods of this actor. `run` is called through a message so that its traps are contained.
-persistent actor Test {
+actor Test {
   /// The operations that `run` can execute.
   type Operation = {
     #notify;

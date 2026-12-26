@@ -10,7 +10,7 @@ import Transfer "../src/internal/Transfer";
 import Callee "util/callee";
 
 /// Calls another canister in all states in which a call can fail.
-persistent actor Test {
+actor Test {
   /// The functions of the management canister that this test needs.
   transient let management = actor "aaaaa-aa" : actor {
     stop_canister : { canister_id : Principal } -> async ();

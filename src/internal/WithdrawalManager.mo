@@ -5,7 +5,7 @@ import Principal "mo:core/Principal";
 import { type Result } "mo:core/Types";
 
 import CreditManager "CreditManager";
-import { Data; Entry } "Data";
+import { Data } "Data";
 import FeeManager "FeeManager";
 import ICRC1 "icrc1-api";
 import ICRC1Agent "icrc1-agent";

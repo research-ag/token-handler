@@ -32,6 +32,9 @@ jobs:
           npm install prettier prettier-plugin-motoko --no-save
           npx prettier --plugin prettier-plugin-motoko --check '**/*.{mo,json,md}'
 
+      - name: Check that there are no compiler warnings
+        run: mops check $(git ls-files 'src/*.mo' 'test/*.mo') -- -Werror
+
       - name: Run tests
         run: mops test
 
@@ -39,8 +42,12 @@ jobs:
         working-directory: ./example
         run: |
           mops install
-          $(mops toolchain bin moc) $(mops sources) shop.mo -o shop.wasm
-          $(mops toolchain bin moc) $(mops sources) icrc84.mo --idl -o icrc84.wasm
+          $(mops toolchain bin moc) $(mops sources) -Werror shop.mo -o shop.wasm
+          $(mops toolchain bin moc) $(mops sources) -Werror icrc84.mo --idl -o icrc84.wasm
+
+      - name: Check that the examples have no compiler warnings
+        working-directory: ./example
+        run: mops check $(git ls-files '*.mo') -- -Werror
 
       - name: Test examples
         working-directory: ./example
