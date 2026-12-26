@@ -1,442 +1,588 @@
-/// TokenHandler
+/// Manages deposits and withdrawals of users on an ICRC-1 ledger.
 ///
-/// Copyright: 2023-2025 MR Research AG
+/// Create one `TokenHandler` with `new` for each ledger and store it in a stable variable.
+/// Most functions also need a `TokenHandlerContext`, see the module `TokenHandlerContext`.
+///
+/// Copyright: 2023 - 2025 MR Research AG
+///
 /// Main author: Timo Hanke (timohanke)
-/// Contributors: Andrii Stepanov (AStepanov25), Denys Kushnarov (reginleif888), Andy Gura (AndyGura)
+///
+/// Contributors: Andrii Stepanov (AStepanov25), Denys Kushnarov (reginleif888), Andy Gura
+/// (AndyGura)
 
-import Principal "mo:base/Principal";
-import Int "mo:base/Int";
-import Text "mo:base/Text";
-import Nat "mo:base/Nat";
-import Debug "mo:base/Debug";
-
+import Int "mo:core/Int";
+import Iter "mo:core/Iter";
+import Map "mo:core/Map";
+import Nat "mo:core/Nat";
+import Principal "mo:core/Principal";
+import Runtime "mo:core/Runtime";
+import Set "mo:core/Set";
+import Text "mo:core/Text";
 import ICRC84 "mo:icrc-84";
-import ICRC1 "icrc1-api";
-import ICRC84Helper "icrc84-helper";
-import DepositManager "DepositManager";
-import AllowanceManager "AllowanceManager";
-import WithdrawalManager "WithdrawalManager";
-import CreditManager "CreditManager";
-import Data "Data";
-import FeeManager "FeeManager";
+import Prim "mo:prim";
+
+import AllowanceManager "internal/AllowanceManager";
+import CreditManager "internal/CreditManager";
+import {
+  Data;
+  Entry;
+} "internal/Data";
+import DepositManager "internal/DepositManager";
+import FeeManager "internal/FeeManager";
+import WithdrawalManager "internal/WithdrawalManager";
+import ICRC1 "internal/icrc1-api";
+import ICRC84Helper "internal/icrc84-helper";
+import Types "internal/types";
 
 module {
-  public type StableData = {
-    data : Data.StableData<Principal>;
-    depositManager : DepositManager.StableData;
-    creditManager : CreditManager.StableData;
-    feeManager : FeeManager.StableData;
-    ledger : ICRC84Helper.StableData;
-    withdrawalManager : WithdrawalManager.StableData;
-    allowanceManager : AllowanceManager.StableData;
-  };
+  /// The complete state of a handler for one ledger. It is stable.
+  public type TokenHandler = Types.TokenHandler;
+  /// Ledger functions and callbacks for a `TokenHandler`. It is not stable.
+  public type TokenHandlerContext = Types.TokenHandlerContext;
+  /// Events that are passed to the log function of the context.
+  public type LogEvent = Types.LogEvent;
 
-  public type LogEvent = DepositManager.LogEvent or AllowanceManager.LogEvent or WithdrawalManager.LogEvent or CreditManager.LogEvent or FeeManager.LogEvent or {
-    #error : Text;
-  };
+  /// A withdrawal whose outcome is unknown.
+  public type Withdrawal = Types.Withdrawal;
 
-  public type TokenHandlerOptions = {
-    ledgerApi : LedgerAPI;
-    ownPrincipal : Principal;
-    initialFee : Nat;
-    triggerOnNotifications : Bool;
-    log : (Principal, LogEvent) -> ();
-  };
+  /// An allowance deposit whose outcome is unknown.
+  public type AllowanceDeposit = Types.AllowanceDeposit;
 
+  /// Response of `withdrawFromPool` and `withdrawFromCredit`. `withdrawnAmount` is the amount that
+  /// the recipient got.
+  public type WithdrawResponse = WithdrawalManager.WithdrawResponse;
+  /// Reasons why a withdrawal did not transfer anything.
+  public type WithdrawError = WithdrawalManager.WithdrawError;
+
+  /// Response of `depositFromAllowance`.
+  public type DepositFromAllowanceResponse = AllowanceManager.DepositFromAllowanceResponse;
+  /// Reasons why an allowance deposit did not transfer anything.
+  public type DepositFromAllowanceError = AllowanceManager.DepositFromAllowanceError;
+
+  /// Statistics returned by `state`.
   public type State = {
+    /// Tokens that the service owns on the ledger.
     balance : {
+      /// Tracked deposits in the deposit accounts: `underway` + `queued`.
       deposited : Nat;
+      /// Deposits with a consolidation that is in flight or has an unknown outcome.
       underway : Nat;
+      /// Deposits that wait for their consolidation.
       queued : Nat;
+      /// Tokens in the main account, as far as the handler knows.
       consolidated : Nat;
+      /// Deposits that are large enough to consolidate. `correct` is false if the value can be
+      /// outdated.
       usableDeposit : (deposit : Int, correct : Bool);
     };
+    /// Totals since the handler was created.
     flow : {
+      /// Amounts that consolidations have moved to the main account, without ledger fees.
       consolidated : Nat;
+      /// Amounts that left the main account, including ledger fees.
       withdrawn : Nat;
     };
+    /// What the service owes.
     credit : {
+      /// Credit of all users plus the handler credit.
       total : Int;
+      /// The handler credit. This is not the pool, see `handlerCredit` and `poolCredit`.
       pool : Int;
     };
+    /// Number of users.
     users : {
+      /// Users with a deposit that is not consolidated yet.
       queued : Nat;
+      /// Users that are locked.
       locked : Nat;
+      /// Users with a lock, credit or deposit.
       total : Nat;
     };
+    /// Details about deposits.
     depositManager : DepositManager.State;
+    /// Details about withdrawals.
     withdrawalManager : WithdrawalManager.State;
+    /// The fees.
     feeManager : FeeManager.State;
   };
 
   /// Converts `Principal` to `ICRC1.Subaccount`.
   public func toSubaccount(p : Principal) : ICRC1.Subaccount = ICRC84.toSubaccount(p);
 
-  /// Converts `ICRC1.Subaccount` to `Principal`.
-  public func toPrincipal(subaccount : ICRC1.Subaccount) : ?Principal = ICRC84.toPrincipal(subaccount);
+  /// Converts `ICRC1.Subaccount` to `Principal`. Returns null if it does not encode a principal.
+  /// Traps if `subaccount` is not 32 bytes long. With icrc-84 up to 0.2.0 it also traps for a
+  /// length byte of 30 or 31.
+  public func toPrincipal(
+    subaccount : ICRC1.Subaccount
+  ) : ?Principal = ICRC84.toPrincipal(subaccount);
 
+  /// The functions of the ledger that the package uses.
   public type LedgerAPI = ICRC1.API;
 
   /// Build a `LedgerAPI` object based on the ledger principal.
   public func buildLedgerApi(ledgerPrincipal : Principal) : LedgerAPI {
-    ledgerPrincipal
-    |> ICRC1.service(_)
+    Prim.actorOfPrincipal<ICRC1.Service>(ledgerPrincipal)
     |> ICRC1.apiFromService(_);
   };
 
-  /// Class `TokenHandler` provides mechanisms to facilitate the deposit and withdrawal management on an ICRC-1 ledger.
-  ///
-  /// Key features include subaccount management, deposit notifications, credit registry, and withdrawal mechanisms,
-  /// providing a comprehensive solution for handling ICRC-1 token transactions.
-  public class TokenHandler({ ledgerApi; ownPrincipal; initialFee; triggerOnNotifications; log } : TokenHandlerOptions) {
+  /// Creates a new handler.
+  /// If `triggerOnNotifications` is set then each new deposit schedules a consolidation.
+  /// Call `fetchFee` before you accept deposits, unless `initialFee` is the fee of the ledger.
+  public func new(
+    options : {
+      ownPrincipal : Principal;
+      initialFee : Nat;
+      triggerOnNotifications : Bool;
+    }
+  ) : TokenHandler = {
+    ledger = ICRC84Helper.Ledger(options.initialFee);
+    data = Data.empty<Principal>();
+    feeManager = FeeManager.new();
+    creditManager = CreditManager.new();
+    depositManager = DepositManager.new();
+    allowanceManager = AllowanceManager.new();
+    withdrawalManager = WithdrawalManager.new();
+    var triggerOnNotifications = options.triggerOnNotifications;
+    ownPrincipal = options.ownPrincipal;
+    var isFrozen_ = false;
+  };
 
-    /// Returns `true` when new notifications are paused.
-    public func notificationsOnPause() : Bool = depositManager.state().paused;
+  /// Returns `true` if notifications are paused.
+  public func notificationsOnPause(
+    self : TokenHandler
+  ) : Bool = self.depositManager.state(self.data).paused;
 
-    /// Pause new notifications.
-    public func pauseNotifications() {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      depositManager.pause(true);
-    };
+  /// Pauses notifications: `notify` returns null. Traps if the handler is frozen.
+  public func pauseNotifications(self : TokenHandler) {
+    requireNotFrozen(self);
+    self.depositManager.pause(true);
+  };
 
-    /// Unpause new notifications.
-    public func unpauseNotifications() {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      depositManager.pause(false);
-    };
+  /// Unpauses notifications. Traps if the handler is frozen.
+  public func unpauseNotifications(self : TokenHandler) {
+    requireNotFrozen(self);
+    self.depositManager.pause(false);
+  };
 
-    /// If some unexpected error happened, this flag turns true and handler stops doing anything until recreated.
-    var isFrozen_ : Bool = false;
+  /// Returns `true` if the handler is frozen after an unexpected error. Then `notify` returns null,
+  /// `trigger` does nothing, and all functions that change credit, transfer tokens or fetch the fee
+  /// trap. The exceptions are the `resolve*` functions. See `unfreeze`.
+  public func isFrozen(self : TokenHandler) : Bool = self.isFrozen_;
 
-    /// Checks if the TokenHandler is frozen.
-    public func isFrozen() : Bool = isFrozen_;
+  /// Unfreezes the handler after the reason was investigated. A frozen handler stays frozen across
+  /// upgrades. Freezes it again and returns false if the books do not match. The application must
+  /// restrict this function to its administrators.
+  public func unfreeze(self : TokenHandler, ctx : Types.TokenHandlerContext) : Bool {
+    self.isFrozen_ := false;
+    // freezes the handler again if the books do not match
+    assertInvariant(self, ctx);
+  };
 
-    /// Freezes the handler in case of unexpected errors and logs the error message to the journal.
-    func freezeTokenHandler(errorText : Text) : () {
-      isFrozen_ := true;
-      log(ownPrincipal, #error(errorText));
-    };
+  /// Freezes the handler in case of unexpected errors and logs the error message to the journal.
+  func freezeTokenHandler(
+    self : TokenHandler,
+    errorText : Text,
+    ctx : Types.TokenHandlerContext,
+  ) : () {
+    self.isFrozen_ := true;
+    ctx.log(self.ownPrincipal, #error(errorText));
+  };
 
-    let ledger = ICRC84Helper.Ledger(ledgerApi, ownPrincipal, initialFee);
+  /// Traps if the handler is frozen.
+  func requireNotFrozen(self : TokenHandler) {
+    if (self.isFrozen_) Runtime.trap("The token handler is frozen");
+  };
 
-    let data = Data.Data<Principal>(Principal.compare);
+  /// Returns the ledger fee.
+  public func ledgerFee(self : TokenHandler) : Nat = self.ledger.fee();
 
-    let oldCallback = ledger.onFeeChanged;
-    ledger.onFeeChanged := func(old, new) {
-      data.thresholdChanged(new);
-      oldCallback(old, new);
-    };
+  /// Returns the current surcharge amount.
+  public func surcharge(self : TokenHandler) : Nat = self.feeManager.surcharge;
 
-    let feeManager = FeeManager.FeeManager(ledger, data, log);
+  /// Sets new surcharge amount. It applies to later operations. The application must restrict this
+  /// function to its administrators.
+  public func setSurcharge(
+    self : TokenHandler,
+    s : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) = self.feeManager.setSurcharge(s, ctx);
 
-    /// Tracks credited funds (usable balance) associated with each principal.
-    let creditManager = CreditManager.CreditManager(data, log);
+  /// Returns the fee for users: ledger fee plus surcharge. It is currently the same for all types.
+  /// A withdrawal from the pool only pays `ledgerFee`.
+  public func fee(self : TokenHandler, _ : {
+    #deposit;
+    #allowance;
+    #withdrawal;
+  }) : Nat = self.feeManager.fee(self.ledger);
 
-    let depositManager = DepositManager.DepositManager(
-      ledger,
-      triggerOnNotifications,
-      data,
-      feeManager,
-      log,
-      freezeTokenHandler,
-    );
+  /// Fetches and updates the fee from the ICRC1 ledger.
+  /// Returns the new fee, or `null` if fetching is already in progress or the ledger call failed.
+  /// Traps if the handler is frozen.
+  public func fetchFee(self : TokenHandler, ctx : Types.TokenHandlerContext) : async* ?Nat {
+    requireNotFrozen(self);
+    let ret = await* self.ledger.loadFee(ctx);
+    ignore ctx.assertInvariant();
+    ret;
+  };
 
-    /// Returns the ledger fee.
-    public func ledgerFee() : Nat = feeManager.ledgerFee();
+  /// Returns a user's last known (= tracked) deposit.
+  /// Null means the principal is locked (a notification or consolidation is underway),
+  /// hence no value is available.
+  public func trackedDeposit(self : TokenHandler, p : Principal) : ?Nat {
+    let entry = self.data.entry(p);
+    if (entry.locked()) null else ?entry.deposit();
+  };
 
-    /// Returns the current surcharge amount.
-    public func surcharge() : Nat = feeManager.surcharge();
-
-    /// Sets new surcharge amount.
-    public func setSurcharge(s : Nat) = feeManager.setSurcharge(s);
-
-    /// Calculates the final fee of the specific type.
-    public func fee(_ : { #deposit; #allowance; #withdrawal }) : Nat = feeManager.fee();
-
-    /// Fetches and updates the fee from the ICRC1 ledger.
-    /// Returns the new fee, or `null` if fetching is already in progress.
-    public func fetchFee() : async* ?Nat {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      let ret = await* ledger.loadFee();
-      ignore assertInvariant();
-      ret;
-    };
-
-    /// Returns a user's last know (= tracked) deposit
-    /// Null means the principal is locked, hence no value is available.
-    public func trackedDeposit(p : Principal) : ?Nat = switch (data.getOpt(p)) {
-      case null null;
-      case (?entry) ?entry.deposit();
-    };
-
-    let allowanceManager = AllowanceManager.AllowanceManager(
-      ledger,
-      data,
-      feeManager,
-      log,
-    );
-
-    let withdrawalManager = WithdrawalManager.WithdrawalManager(
-      ledger,
-      data,
-      creditManager,
-      feeManager,
-      log,
-    );
-
-    /// Returns the current `TokenHandler` state.
-    public func state() : State {
-      let d = depositManager.state();
-      let w = withdrawalManager.state();
-      {
-        balance = {
-          deposited = d.funds.deposited;
-          underway = d.funds.underway;
-          queued = d.funds.queued;
-          consolidated = d.totalConsolidated - w.totalWithdrawn;
-          usableDeposit = data.usableDeposit();
-        };
-        flow = {
-          consolidated = d.totalConsolidated;
-          withdrawn = w.totalWithdrawn;
-        };
-        credit = {
-          total = data.creditSum() + data.handlerPoolBalance();
-          pool = data.handlerPoolBalance();
-        };
-        users = {
-          queued = data.depositsCount();
-          locked = data.locks();
-          total = data.size();
-        };
-        depositManager = d;
-        withdrawalManager = w;
-        feeManager = feeManager.state();
+  /// Returns the current `TokenHandler` state.
+  public func state(self : TokenHandler) : State {
+    let d = self.depositManager.state(self.data);
+    let w = self.withdrawalManager.state();
+    let a = self.allowanceManager.state();
+    {
+      balance = {
+        deposited = d.funds.deposited;
+        underway = d.funds.underway;
+        queued = d.funds.queued;
+        // funds in the main account: consolidated deposits plus funds drawn from allowances, minus
+        // withdrawals it can be negative if someone sent tokens to the main account directly and
+        // they were withdrawn as credit
+        consolidated = Int.abs(
+          Int.max(0, (d.totalConsolidated + a.totalCredited : Int) - w.totalWithdrawn)
+        );
+        usableDeposit = self.data.usableDeposit();
       };
+      flow = {
+        consolidated = d.totalConsolidated;
+        withdrawn = w.totalWithdrawn;
+      };
+      credit = {
+        total = self.data.creditSum() + self.data.handlerPoolBalance();
+        pool = self.data.handlerPoolBalance();
+      };
+      users = {
+        queued = self.data.depositsCount();
+        locked = self.data.locks();
+        total = self.data.size();
+      };
+      depositManager = d;
+      withdrawalManager = w;
+      feeManager = self.feeManager.state(self.ledger);
     };
+  };
 
-    /// Gets the current credit amount associated with a specific principal.
-    public func userCredit(p : Principal) : Nat = data.get(p).credit();
+  /// Gets the current credit amount associated with a specific principal.
+  public func userCredit(self : TokenHandler, p : Principal) : Nat = self.data.entry(p).credit();
 
-    /// Gets the current credit amount in the pool.
-    public func handlerCredit() : Int = data.handlerPoolBalance();
+  /// Gets the current credit amount in the handler pool (collected surcharges minus fee
+  /// corrections).
+  public func handlerCredit(self : TokenHandler) : Int = self.data.handlerPoolBalance();
 
-    public func poolCredit() : Nat = creditManager.poolBalance();
+  /// Gets the current credit amount in the pool (credit debited from users, withdrawable with
+  /// `withdrawFromPool`).
+  public func poolCredit(self : TokenHandler) : Nat = self.creditManager.poolBalance();
 
-    /// Adds amount to P’s credit.
-    /// With checking the availability of sufficient funds.
-    ///
-    /// Example:
-    /// ```motoko
-    /// let userPrincipal = ...;
-    /// let amount: Nat = 100_000; // Amount to credit
-    /// let success = creditUser(userPrincipal, amount);
-    /// if (success) {
-    ///   // Handle success
-    /// } else {
-    ///   // Handle fail
-    /// };
-    /// ```
-    public func creditUser(p : Principal, amount : Nat) : Bool {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      let ret = creditManager.creditUser(p, amount);
-      ignore assertInvariant();
-      ret;
-    };
+  /// Moves amount from the pool to P’s credit.
+  /// Returns `false` if the pool balance is insufficient.
+  public func creditUser(
+    self : TokenHandler,
+    p : Principal,
+    amount : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    requireNotFrozen(self);
+    let ret = self.creditManager.creditUser(
+      self.data,
+      p,
+      amount,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+    ret;
+  };
 
-    /// Deducts amount from P’s credit.
-    /// With checking the availability of sufficient funds in the pool.
-    ///
-    /// Example:
-    /// ```motoko
-    /// let userPrincipal = ...;
-    /// let amount: Nat = 100_000; // Amount to debit
-    /// let success = debitUser(userPrincipal, amount);
-    /// if (success) {
-    ///   // Handle success
-    /// } else {
-    ///   // Handle fail
-    /// };
-    /// ```
-    public func debitUser(p : Principal, amount : Nat) : Bool {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      let ret = creditManager.debitUser(p, amount);
-      ignore assertInvariant();
-      ret;
-    };
+  /// Moves amount from P’s credit to the pool.
+  /// Returns `false` if P’s credit is insufficient.
+  public func debitUser(
+    self : TokenHandler,
+    p : Principal,
+    amount : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    requireNotFrozen(self);
+    let ret = self.creditManager.debitUser(
+      self.data,
+      p,
+      amount,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+    ret;
+  };
 
-    /// For debug and testing purposes only.
-    /// Issue credit directly to a principal or burn from a principal.
-    /// A negative amount means burn.
-    /// Without checking the availability of sufficient funds.
-    // public func issue_(account : CreditManager.Account, amount : Int) = creditManager.issue(account, amount);
+  /// Checks the deposit account of `p` on the ledger and credits a new deposit. Returns the
+  /// increases of the deposit and of the credit. They are 0 if there is no new deposit or if it is
+  /// not larger than the fee. Returns `null` if `p` is locked, the ledger call failed,
+  /// notifications are paused or the handler is frozen.
+  public func notify(
+    self : TokenHandler,
+    p : Principal,
+    ctx : Types.TokenHandlerContext,
+  ) : async* ?(Nat, Nat) {
+    if (self.isFrozen_) return null;
+    let ?result = await* self.depositManager.notify(
+      self.ledger,
+      self.data,
+      self.feeManager,
+      func(err) { freezeTokenHandler(self, err, ctx) },
+      self.triggerOnNotifications,
+      p,
+      ctx,
+    ) else return null;
+    ignore ctx.assertInvariant();
+    ?result;
+  };
 
-    /// Notifies of a deposit and schedules consolidation process.
-    /// Returns the newly detected deposit and credit funds if successful, otherwise `null`.
-    ///
-    /// Example:
-    /// ```motoko
-    /// let userPrincipal = ...; // The principal of the user making the deposit
-    /// let (depositDelta, creditDelta) = await* notify(userPrincipal);
-    /// ```
-    public func notify(p : Principal) : async* ?(Nat, Nat) {
-      if isFrozen_ return null;
-      let ?result = await* depositManager.notify(p) else return null;
-      ignore assertInvariant();
-      ?result;
-    };
+  /// Transfers tokens from an allowance to the service and credits `p` with `amount`. `source` pays
+  /// `amount` plus the fee. The spender of the allowance is the account with the principal of the
+  /// service and the subaccount `toSubaccount(p)`. Returns the credit and the transaction index.
+  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not
+  /// be refunded.
+  public func depositFromAllowance(
+    self : TokenHandler,
+    p : Principal,
+    source : ICRC1.Account,
+    amount : Nat,
+    expectedFee : ?Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* DepositFromAllowanceResponse {
+    requireNotFrozen(self);
+    let ret = await* self.allowanceManager.depositFromAllowance(
+      self.ledger,
+      self.data,
+      self.feeManager,
+      p,
+      source,
+      amount,
+      expectedFee,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+    ret;
+  };
 
-    /// Transfers the specified amount from the user's allowance to the service, crediting the user accordingly.
-    /// This method allows a user to deposit tokens by setting up an allowance on their account with the service
-    /// principal as the spender and then calling this method to transfer the allowed tokens.
-    /// `amount` = credit-side amount.
-    ///
-    /// Example:
-    /// ```motoko
-    /// // Set up an allowance on the user's account and then call depositFromAllowance
-    /// let userPrincipal = ...; // The principal of the user making the deposit
-    /// let userAccount = { owner = userPrincipal; subaccount = ?subaccountBlob };
-    /// let amount: Nat = 100_000; // Amount to deposit
-    /// let allowanceFee : Nat = ... // Current allowance fee
-    ///
-    /// let response = await* handler.depositFromAllowance(userPrincipal, userAccount, amount, allowanceFee);
-    /// switch (response) {
-    ///   case (#ok credit_inc) {
-    ///     // Handle successful deposit
-    ///   };
-    ///   case (#err err) {
-    ///     // Handle error cases
-    ///     switch (err) {
-    ///       case (#CallIcrc1LedgerError) { ... };
-    ///       ...
-    ///     }
-    ///   };
-    /// };
-    /// ```
-    public func depositFromAllowance(p : Principal, source : ICRC1.Account, amount : Nat, expectedFee : ?Nat) : async* AllowanceManager.DepositFromAllowanceResponse {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      let ret = await* allowanceManager.depositFromAllowance(p, source, amount, expectedFee);
-      ignore assertInvariant();
-      ret;
-    };
+  /// Makes up to `n` attempts to transfer a deposit to the main account, the largest deposits
+  /// first. Stops at the first failed ledger call. Does nothing if the handler is frozen. Does not
+  /// return the results, see the `#consolidated` and `#error` events.
+  public func trigger(self : TokenHandler, n : Nat, ctx : Types.TokenHandlerContext) : async* () {
+    if (self.isFrozen_) return;
+    await* self.depositManager.trigger(
+      self.ledger,
+      self.data,
+      self.feeManager,
+      n,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+  };
 
-    /// Triggers the processing deposits.
-    /// n - desired number of potential consolidations.
-    ///
-    /// Example:
-    /// ```motoko
-    /// await* handler.trigger(1); // trigger 1 potential consolidation
-    /// await* handler.trigger(10); // trigger 10 potential consolidation
-    /// ```
-    public func trigger(n : Nat) : async* () {
-      if isFrozen_ return;
-      await* depositManager.trigger(n);
-      ignore assertInvariant();
-    };
+  /// Initiates a withdrawal by transferring tokens to another account.
+  /// Returns the transaction index and the amount that `to` received.
+  /// The pool is reduced by `amount`. `to` receives `amount` minus the ledger fee.
+  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not
+  /// be refunded.
+  public func withdrawFromPool(
+    self : TokenHandler,
+    to : ICRC1.Account,
+    amount : Nat,
+    expectedFee : ?Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* WithdrawResponse {
+    await* withdraw(
+      self,
+      null,
+      to,
+      amount,
+      expectedFee,
+      ctx,
+    );
+  };
 
-    /// Initiates a withdrawal by transferring tokens to another account.
-    /// Returns ICRC1 transaction index and amount of transferred tokens (fee excluded).
-    /// At the same time, it reduces the pool credit. Accordingly, amount <= credit should be satisfied.
-    ///
-    /// Example:
-    /// ```motoko
-    /// let recipientAccount = { owner = recipientPrincipal; subaccount = ?subaccountBlob };
-    /// let amount: Nat = 100_000; // Amount to withdraw
-    /// let withdrawalFee : Nat = ... // Current withdrawal fee
-    ///
-    /// let response = await* tokenHandler.withdrawFromCredit(recipientAccount, amount, withdrawalFee);
-    /// switch(response) {
-    ///   case (#ok (transactionIndex, withdrawnAmount)) {
-    ///     // Handle successful withdrawal
-    ///   };
-    ///   case (#err err) {
-    ///     // Handle error cases
-    ///     switch (err) {
-    ///       case (#CallIcrc1LedgerError) { ... };
-    ///       ...
-    ///     }
-    ///   };
-    /// ```
-    public func withdrawFromPool(to : ICRC1.Account, amount : Nat, expectedFee : ?Nat) : async* WithdrawalManager.WithdrawResponse {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      let ret = await* withdrawalManager.withdraw(null, to, amount, expectedFee);
-      ignore assertInvariant();
-      ret;
-    };
+  /// Initiates a withdrawal by transferring tokens to another account.
+  /// Returns the transaction index and the amount that `to` received.
+  /// The credit of `p` is reduced by `creditAmount`. `to` receives `creditAmount` minus the fee.
+  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not
+  /// be refunded.
+  public func withdrawFromCredit(
+    self : TokenHandler,
+    p : Principal,
+    to : ICRC1.Account,
+    creditAmount : Nat,
+    expectedFee : ?Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* WithdrawResponse {
+    await* withdraw(
+      self,
+      ?p,
+      to,
+      creditAmount,
+      expectedFee,
+      ctx,
+    );
+  };
 
-    /// Initiates a withdrawal by transferring tokens to another account.
-    /// Returns ICRC1 transaction index and amount of transferred tokens (fee excluded).
-    /// At the same time, it reduces the user's credit. Accordingly, amount <= credit should be satisfied.
-    ///
-    /// creditAmount = amount of credit being deducted
-    /// amount of tokens that the `to` account receives = creditAmount - userExpectedFee
-    ///
-    /// Example:
-    /// ```motoko
-    /// let userPrincipal = ...; // The principal of the user transferring tokens
-    /// let recipientAccount = { owner = recipientPrincipal; subaccount = ?subaccountBlob };
-    /// let amount: Nat = 100_000; // Amount to withdraw
-    /// let withdrawalFee : Nat = ... // Current withdrawal fee
-    ///
-    /// let response = await* tokenHandler.withdrawFromCredit(userPrincipal, recipientAccount, amount, withdrawalFee);
-    /// switch(response) {
-    ///   case (#ok (transactionIndex, withdrawnAmount)) {
-    ///     // Handle successful withdrawal
-    ///   };
-    ///   case (#err err) {
-    ///     // Handle error cases
-    ///     switch (err) {
-    ///       case (#CallIcrc1LedgerError) { ... };
-    ///       ...
-    ///     }
-    ///   };
-    /// ```
-    public func withdrawFromCredit(p : Principal, to : ICRC1.Account, creditAmount : Nat, expectedFee : ?Nat) : async* WithdrawalManager.WithdrawResponse {
-      if isFrozen_ Debug.trap("The token handler is frozen");
-      let ret = await* withdrawalManager.withdraw(?p, to, creditAmount, expectedFee);
-      ignore assertInvariant();
-      ret;
-    };
+  /// Withdraws from the credit of `p`, or from the pool if `p` is null.
+  func withdraw(
+    self : TokenHandler,
+    p : ?Principal,
+    to : ICRC1.Account,
+    creditAmount : Nat,
+    expectedFee : ?Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* WithdrawResponse {
+    requireNotFrozen(self);
+    let ret = await* self.withdrawalManager.withdraw(
+      self.ledger,
+      self.data,
+      self.creditManager,
+      self.feeManager,
+      p,
+      to,
+      creditAmount,
+      expectedFee,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+    ret;
+  };
 
-    public func assertInvariant() : Bool {
-      let { totalConsolidated; funds = { deposited } } = depositManager.state();
-      let { totalWithdrawn; lockedFunds } = withdrawalManager.state();
-      let { totalCredited } = allowanceManager.state();
-      let assets = deposited + totalConsolidated + totalCredited - lockedFunds - totalWithdrawn : Nat;
+  /// Returns the users with a consolidation whose outcome is unknown, and their deposits. See
+  /// `resolveConsolidation`.
+  public func unresolvedConsolidations(self : TokenHandler) : [(p : Principal, deposit : Nat)] {
+    self.depositManager.unresolved.values().map(
+      func(p) = (p, self.data.entry(p).deposit())
+    ).toArray();
+  };
 
-      let creditSum = data.creditSum();
-      let handlerPool = data.handlerPoolBalance();
-      let pool = creditManager.poolBalance();
-      let { outstandingFees } = feeManager.state();
-      let liabilities = creditSum + handlerPool + pool + outstandingFees : Int;
+  /// Settles a consolidation whose outcome was unknown (an #error event was logged and `p` stayed
+  /// locked). `executed` is null if the ledger did not execute the transfer, otherwise the fee it
+  /// paid. Returns `false` and changes nothing if `p` is not in `unresolvedConsolidations` or if
+  /// the fee is not possible. Only for administrators.
+  public func resolveConsolidation(
+    self : TokenHandler,
+    p : Principal,
+    executed : ?Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    let ret = self.depositManager.resolve(
+      self.ledger,
+      self.data,
+      self.feeManager,
+      p,
+      executed,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+    ret;
+  };
 
-      let ok = assets == liabilities;
-      if (not ok) freezeTokenHandler("Invariant violation: assets != liabilities");
-      ok;
-    };
+  /// Returns the withdrawals whose outcome is unknown, with their ids. See `resolveWithdrawal`.
+  public func unresolvedWithdrawals(
+    self : TokenHandler
+  ) : [(id : Nat, Withdrawal)] = self.withdrawalManager.unresolved.entries().toArray();
 
-    ledger.assertInvariant := assertInvariant;
+  /// Settles a withdrawal whose outcome was unknown (an #error event was logged and the amount
+  /// stayed in `lockedFunds`). `id` is in the #error event and in `unresolvedWithdrawals`.
+  /// `executed` tells whether the ledger executed the transfer. If not then the credit is returned.
+  /// Returns `false` and changes nothing if `id` is not in `unresolvedWithdrawals`. Each withdrawal
+  /// can be settled only once, and not while it is in flight. Only for administrators.
+  public func resolveWithdrawal(
+    self : TokenHandler,
+    id : Nat,
+    executed : Bool,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    let ret = self.withdrawalManager.resolve(
+      self.data,
+      self.creditManager,
+      id,
+      executed,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+    ret;
+  };
 
-    /// Serializes the token handler data.
-    public func share() : StableData = {
-      data = data.share();
-      creditManager = creditManager.share();
-      depositManager = depositManager.share();
-      feeManager = feeManager.share();
-      ledger = ledger.share();
-      withdrawalManager = withdrawalManager.share();
-      allowanceManager = allowanceManager.share();
-    };
+  /// Returns the allowance deposits whose outcome is unknown, with their ids. See
+  /// `resolveAllowanceDeposit`.
+  public func unresolvedAllowanceDeposits(
+    self : TokenHandler
+  ) : [(id : Nat, AllowanceDeposit)] = self.allowanceManager.unresolved.entries().toArray();
 
-    /// Deserializes the token handler data.
-    public func unshare(values : StableData) {
-      data.unshare(values.data);
-      creditManager.unshare(values.creditManager);
-      depositManager.unshare(values.depositManager);
-      feeManager.unshare(values.feeManager);
-      ledger.unshare(values.ledger);
-      withdrawalManager.unshare(values.withdrawalManager);
-      allowanceManager.unshare(values.allowanceManager);
-    };
+  /// Settles an allowance deposit whose outcome was unknown (an #error event was logged and nothing
+  /// was credited). `id` is in the #error event and in `unresolvedAllowanceDeposits`. `executed`
+  /// tells whether the ledger executed the transfer. If it did then the user gets the credit.
+  /// Returns `false` and changes nothing if `id` is not in `unresolvedAllowanceDeposits`. Only for
+  /// administrators.
+  public func resolveAllowanceDeposit(
+    self : TokenHandler,
+    id : Nat,
+    executed : Bool,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    let ret = self.allowanceManager.resolve(
+      self.data,
+      id,
+      executed,
+      ctx,
+    );
+    ignore ctx.assertInvariant();
+    ret;
+  };
+
+  /// Checks that the tracked assets equal the liabilities. If not then it freezes the handler and
+  /// returns `false`. It only compares the books with each other and makes no ledger call.
+  public func assertInvariant(self : TokenHandler, ctx : Types.TokenHandlerContext) : Bool {
+    let {
+      totalConsolidated;
+      funds = { deposited };
+    } = self.depositManager.state(self.data);
+    let {
+      totalWithdrawn;
+      lockedFunds;
+    } = self.withdrawalManager.state();
+    let { totalCredited } = self.allowanceManager.state();
+    // What the service should own on the ledger: tokens in the deposit accounts and in the main
+    // account, without the amounts that are reserved for withdrawals.
+    let assets = (
+      deposited + totalConsolidated + totalCredited
+    ) : Int - lockedFunds - totalWithdrawn;
+
+    // What it owes: credits of users, handler credit, pool, and the ledger fees of future
+    // consolidations.
+    let creditSum = self.data.creditSum();
+    let handlerPool = self.data.handlerPoolBalance();
+    let pool = self.creditManager.poolBalance();
+    let { outstandingFees } = self.feeManager.state(self.ledger);
+    let liabilities = creditSum + handlerPool + pool + outstandingFees : Int;
+
+    let ok = assets == liabilities;
+    if (not ok) freezeTokenHandler(self, "Invariant violation: assets != liabilities", ctx);
+    ok;
+  };
+
+  /// Internal, called by the context when the ledger fee has changed.
+  public func onFeeChanged(
+    self : TokenHandler,
+    oldFee : Nat,
+    newFee : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : () {
+    self.data.thresholdChanged(newFee); // deposits up to the fee cannot be consolidated
+    self.feeManager.onFeeChanged(
+      self.data,
+      oldFee,
+      newFee,
+      ctx,
+    );
   };
 };

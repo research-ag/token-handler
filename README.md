@@ -5,14 +5,15 @@
 
 ## Overview
 
-TokenHandler is a comprehensive solution designed to facilitate the deposit and withdrawal management on an ICRC-1 ledger. The package allows financial service canisters to track and manage user funds efficiently and securely. An example for such a service is a DEX.
+TokenHandler manages deposits and withdrawals of users on an ICRC-1 ledger. It is made for canisters that hold funds for many users, for example a DEX. It tracks the credit of each user and checks that its books are consistent.
 
 ## Features
 
 - Deposit via direct transfer
-- Deposit via an allowance
-- Withdrawal mechanism
-- User balance tracking
+- Deposit via an allowance (ICRC-2)
+- Withdrawal from the credit of a user or from a shared pool
+- Credit tracking per user
+- Bookkeeping that survives traps in later code
 
 ## Links
 
@@ -28,147 +29,425 @@ For updates, help, questions, feedback and other requests related to this packag
 
 ## Build & test
 
-We need up-to-date version of `mops` installed.
-
-Then run:
+You need an up-to-date version of `mops`. Then run:
 
 ```
 git clone git@github.com:research-ag/token-handler.git
+cd token-handler
 mops install
 mops test
 ```
 
+### Formatting
+
+To format the code, run:
+
+```bash
+mops format
+npx prettier --write '**/*.{json,md}'
+```
+
 ## Installation
 
-You need `mops` installed. In your project directory run:
+In your project directory run:
 
 ```
 mops add token-handler
 ```
 
-In the Motoko source file import the package as:
+The package requires moc 2.2.0 or newer.
 
-```
+## Usage
+
+```motoko
+import Principal "mo:core/Principal";
 import TokenHandler "mo:token-handler";
+import TokenHandlerContext "mo:token-handler/TokenHandlerContext";
+
+persistent actor class Service(ledger : Principal) = self {
+  // stable, one handler per ledger
+  let handler = TokenHandler.new({
+    ownPrincipal = Principal.fromActor(self);
+    initialFee = 0;
+    triggerOnNotifications = true;
+  });
+
+  // not stable, created again after each upgrade
+  transient let ctx = TokenHandlerContext.new(
+    handler,
+    TokenHandler.buildLedgerApi(ledger),
+    func(p : Principal, event : TokenHandler.LogEvent) {
+      // store the event, #error events need the attention of an administrator
+    },
+  );
+
+  // call this before the first deposit
+  public func fetchFee() : async ?Nat {
+    await* handler.fetchFee(ctx);
+  };
+
+  public shared ({ caller }) func notify() : async ?(Nat, Nat) {
+    await* handler.notify(caller, ctx);
+  };
+
+  public query ({ caller }) func credit() : async Nat {
+    handler.userCredit(caller);
+  };
+};
 ```
 
-## Example
+There are two complete [examples](https://github.com/research-ag/token-handler/tree/main/example) with tests and a walkthrough for a local network:
 
-To see token-handler package in action, check out the [example code](https://github.com/research-ag/token-handler/blob/main/example). The example is a simple implementation of the [ICRC-84](https://github.com/research-ag/icrc-84) standard.
+- [shop.mo](https://github.com/research-ag/token-handler/blob/main/example/shop.mo): users make deposits, pay with their credit and withdraw the rest. Start here.
+- [icrc84.mo](https://github.com/research-ag/token-handler/blob/main/example/icrc84.mo): the [ICRC-84](https://github.com/research-ag/icrc-84) standard for several ledgers.
 
 ## Documentation
 
 ### Requirements
 
-The only requirement on the underlying token ledger is the ICRC-1 standard. Deposit method via direct transfer is available without ICRC-2 extension. For using the deposit method via an allowance ICRC-2 extension is required.
+The ledger must support ICRC-1. Deposits via an allowance also need ICRC-2.
 
-It is not required that the service can inspect individual deposit transactions by transaction id, memo or other means. Hence, it is not required that the underlying token ledger provides an indexer, transaction history or archive. In particular, the ICRC-3 extension is not required.
+The ledger does not have to provide an indexer, a transaction history or an archive, because deposits are detected by balance. In particular, ICRC-3 is not required.
 
-A service can also support multiple tokens, but to do this it has to operate separate TokenHandler instances for each supported token.
+A service that supports several tokens needs one TokenHandler for each ledger.
 
-### TokenHandler options
+### Options
 
-| Property name | Type | Description |
-| --- | --- | --- |
-| ledgerApi | LedgerAPI | Object that represents the ledger API. |
-| ownPrincipal | Principal | Service principal. |
-| initialFee | Nat | Initial fee value. |
-| triggerOnNotifications | Bool | Flag that enables scheduling consolidation after a deposit notification. |
-| log | (Principal, LogEvent) -> () | Callback that is used to log events inside the token handler. |
+| Property name          | Type      | Description                                                              |
+| ---------------------- | --------- | ------------------------------------------------------------------------ |
+| ownPrincipal           | Principal | Principal of the service.                                                |
+| initialFee             | Nat       | Ledger fee until `fetchFee` is called.                                   |
+| triggerOnNotifications | Bool      | If `true` then each new deposit schedules a consolidation automatically. |
 
-### Fees processing
+Most functions also take a `TokenHandlerContext`. Always create it with `TokenHandlerContext.new`. Do not build the record by hand: the fee accounting depends on its callbacks.
 
-Fees are made up of two components: the surcharge and the ledger fee.
+### Credit
 
-Depending on the operation, fees are calculated as follows:
+| Function        | Meaning                                                                                                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------- |
+| `userCredit`    | Credit of one user. It changes with deposits, withdrawals, `creditUser` and `debitUser`.                       |
+| `poolCredit`    | Credit of the service. `debitUser` moves credit from a user to the pool, `creditUser` from the pool to a user. |
+| `handlerCredit` | Collected surcharges minus corrections for changed ledger fees. It can be negative.                            |
 
-| Operation | Fee value |
-| --- | --- |
-| Deposit via direct transfer | surcharge + ledger_fee |
-| Deposit via an allowance | surcharge |
-| Withdrawal from credit | surcharge + ledger_fee |
-| Withdrawal from pool | ledger_fee |
+### Calling rules
 
-The difference between the fee for a specific operation within TokenHandler (which is greater than the ledger fee due to the surcharge) and the ledger fee for transactions is a benefit for the service and it is sent to the pool.
+- Do not hold several futures of the functions in this package and await them later. Await them one after the other, or place each one in its own self-call.
+- `#err` from `withdrawFromCredit`, `withdrawFromPool` or `depositFromAllowance` means that no tokens were moved. A withdrawal has returned the credit.
+- If one of these functions **throws** then the outcome of the transfer is unknown. **Do not refund the user.** An `#error` event with the details was logged.
+- Events are logged after the operation was booked. Events of operations that run at the same time can therefore be logged in another order than they were booked, for example a withdrawal before the deposit that it was paid from. The sums are right once no operation is underway.
+
+### Unknown outcomes
+
+A ledger call can fail after the ledger has executed the transfer. Then TokenHandler stores the transfer until an administrator settles it:
+
+| Operation         | State after an unknown outcome                     | Find with                     | Settle with               |
+| ----------------- | -------------------------------------------------- | ----------------------------- | ------------------------- |
+| Withdrawal        | The amount stays in `lockedFunds`.                 | `unresolvedWithdrawals`       | `resolveWithdrawal`       |
+| Consolidation     | The user stays locked, `trackedDeposit` is `null`. | `unresolvedConsolidations`    | `resolveConsolidation`    |
+| Allowance deposit | Nothing is credited.                               | `unresolvedAllowanceDeposits` | `resolveAllowanceDeposit` |
+
+To settle it, an administrator:
+
+1. finds the transfer in one of the `unresolved*` lists,
+2. looks it up on the ledger,
+3. calls the `resolve*` function with the id of the transfer, or with the user of the consolidation, and tells whether the ledger has executed it.
+
+Transfers that are still in flight are not in these lists, and settled transfers are removed. The functions refuse both, so the canister does not have to be stopped and nothing can be settled twice.
+
+### Frozen handler
+
+The handler freezes itself if its books do not match or if a deposit account has lost tokens. Then `notify` returns `null`, `trigger` does nothing, and functions that transfer tokens or change credit trap. It stays frozen across upgrades. Investigate the reason, then call `unfreeze`.
+
+Only administrators may be able to call `unfreeze` and the `resolve*` functions.
+
+### Fees
+
+A fee consists of the ledger fee and a surcharge, which the service sets with `setSurcharge`.
+
+| Operation                   | Fee                    | Who pays                                                  |
+| --------------------------- | ---------------------- | --------------------------------------------------------- |
+| Deposit via direct transfer | surcharge + ledger fee | Deducted from the credit when a new deposit is detected.  |
+| Deposit via an allowance    | surcharge + ledger fee | The source account pays it on top of the credited amount. |
+| Withdrawal from credit      | surcharge + ledger fee | Deducted from the amount, the recipient gets the rest.    |
+| Withdrawal from pool        | ledger fee             | Deducted from the amount, the recipient gets the rest.    |
+
+If a user adds tokens to a deposit that is not consolidated yet then no further fee is charged. The surcharges are added to the handler credit.
 
 ### Deposit via direct transfer
 
-Diagram representing the structural specifics of the deposit via direct transfer
-The one of ways for a user to deposit funds to the service is via direct transfer to a so-called "deposit account" of the service. As part of this way, users make deposits into individual deposit accounts which are subaccounts that are derived from the user principal in a deterministic and publicly known way. Also this is balance-based method (as opposed to transaction-based). It means it is sufficient that the service can read the balances in the deposit accounts from the underlying token ledger.
+Each user has an individual deposit account. It is a subaccount of the service that is derived from the principal of the user in a publicly known way (`toSubaccount`).
 
-There are two steps required when a user makes a deposit with the direct transfer method:
+1. The user transfers tokens to the deposit account.
+2. The user notifies the service, which calls `notify`. TokenHandler reads the balance of the deposit account and credits the user.
 
-1. Make a transfer on the underlying ICRC-1 ledger into the individual deposit account under control of the service.
-2. Notify the service about the fact that a deposit has been made.
+Later the tokens are transferred from the deposit account to the main account of the service. This is called consolidation. It is scheduled by `notify` if `triggerOnNotifications` is set. The service should also call `trigger` regularly, for example with a timer, because a consolidation can fail.
 
-After the user has made a transfer to the deposit account and notified the service, consolidation is scheduled. Consolidation is the process by which deposits are processed, that is, deposit funds are transferred from deposit accounts to the main account.
+Thick arrows move tokens, thin arrows are calls:
 
-🔗 [Structure vizualisation](https://github.com/research-ag/token-handler/assets/154005444/9e3c81db-2671-44ab-ba10-9c37febdaed9)
+```mermaid
+flowchart LR
+  U([User])
+  subgraph C[Service canister]
+    S[Service] --> T[TokenHandler]
+  end
+  subgraph L[Ledger]
+    D[Deposit account of the user]
+    M[Main account of the service]
+  end
+  U ==>|1. transfer| D
+  U -->|2. notify| S
+  T -->|3. read balance, 4. start consolidation| D
+  D ==>|consolidation| M
+```
 
-🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/6c165fda-ac79-440d-8460-7dfdd114f15f)
+The calls in detail:
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant S as Service
+  participant T as TokenHandler
+  participant L as Ledger
+
+  U->>L: transfer to the deposit account
+  L-->>U: ok
+  U->>S: notify
+  S->>T: notify
+  T->>T: lock the user
+  T->>L: read balance of the deposit account
+  L-->>T: balance
+  opt new deposit, larger than the fee
+    T->>T: record the deposit, credit the user
+    T->>T: schedule the consolidation, if enabled
+  end
+  T->>T: unlock the user
+  T-->>S: increase of deposit and credit
+  S-->>U: increase of deposit and credit
+
+  Note over T,L: Consolidation, scheduled by notify or started by trigger
+  T->>T: lock the user
+  T->>L: transfer from the deposit account to the main account
+  alt executed
+    L-->>T: ok
+    T->>T: set the deposit to 0, unlock the user
+  else not executed
+    L-->>T: error
+    T->>T: unlock the user, the deposit is tried again later
+  else outcome unknown
+    L--xT: call failed
+    Note over T: the user stays locked until resolveConsolidation
+  end
+```
 
 ### Deposit via an allowance
 
-Diagram representing the structural specifics of the deposit via an allowance
+1. The user approves an allowance on the ledger. The spender is the service principal with the subaccount `toSubaccount(user)`, not the main account of the service.
+2. The user asks the service to make the deposit, which calls `depositFromAllowance`.
 
-An alternative way to make deposits is via an allowance which is possible thanks to the standard ICRC-2. The standard extension specifies a way for an account owner to delegate token transfers to a third party on the owner's behalf.
+The tokens go directly to the main account, so no consolidation is needed. The source account can belong to somebody else than the credited user, but not to the service.
 
-There are two steps required when a user makes a deposit with the direct transfer method:
+An allowance cannot be used if:
 
-1. Approve an allowance to the service.
-2. Call the deposit method with the desired amount.
+- the ledger or the wallet of the user does not support ICRC-2
+- the user wants to deposit directly from an exchange
 
-Unlike deposit via direct transfer, deposit via an allowance allows to deposit in 1 step since there is no intermediate step with a deposit account. Accordingly, there is no consolidation and we only have one transfer within the deposit process. Allowances are simpler to process for the service, so overall transaction fees are lower.
+Thick arrows move tokens, thin arrows are calls:
 
-But allowances due not always work, for example if:
+```mermaid
+flowchart LR
+  U([User])
+  subgraph C[Service canister]
+    S[Service] --> T[TokenHandler]
+  end
+  subgraph L[Ledger]
+    A[Source account]
+    M[Main account of the service]
+  end
+  U -->|1. approve| A
+  U -->|2. request deposit| S
+  T -->|3. start transfer from allowance| A
+  A ==>|transfer| M
+```
 
-- the ICRC-1 ledger does not support ICRC-2
-- the user's wallet does not support ICRC-2 (currently most wallets)
-- the user wants to make a deposit directly from an exchange
+The calls in detail:
 
-🔗 [Structure vizualisation](https://github.com/research-ag/token-handler/assets/154005444/34ab07eb-6594-4cd5-82c0-e14b9d41bebe)
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant S as Service
+  participant T as TokenHandler
+  participant L as Ledger
 
-🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/584600ec-b35d-464d-b731-4d6b0825ec52)
+  U->>L: approve, the spender has the subaccount of the user
+  L-->>U: ok
+  U->>S: request deposit
+  S->>T: depositFromAllowance
+  T->>L: transfer from the source account to the main account
+  alt executed
+    L-->>T: ok
+    T->>T: credit the user
+    T-->>S: ok, credited amount and transaction index
+  else not executed
+    L-->>T: error
+    T-->>S: err, nothing is credited
+  else outcome unknown
+    L--xT: call failed
+    Note over T: nothing is credited until resolveAllowanceDeposit
+    T--xS: throws
+  end
+```
 
-## Withdrawal mechanism
+### Withdrawal
 
-The solution provides withdrawal functionality. It is carried out by a direct transfer from the main account to a specified arbitrary account. The integrity of balances is ensured as part of the withdrawal process. Thus, the solution provides a safe and reliable way to implement funds withdrawal from the service.
+Tokens are transferred from the main account of the service to any account.
 
-There are 2 types of withdrawals at the moment:
+- `withdrawFromCredit` uses the credit of a user.
+- `withdrawFromPool` uses the pool.
 
-- from user’s balance
-- from pool balance
+`withdrawFromCredit` in detail. `withdrawFromPool` works in the same way, but with the pool instead of the credit of the user:
 
-🔗 [Sequence diagram](https://github.com/research-ag/token-handler/assets/154005444/b6f3d737-4635-46bf-b667-509cf228cd3a)
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant S as Service
+  participant T as TokenHandler
+  participant L as Ledger
+
+  U->>S: request withdrawal
+  S->>T: withdrawFromCredit
+  T->>T: deduct the credit, add it to lockedFunds
+  T->>L: transfer from the main account to the recipient
+  alt executed
+    L-->>T: ok
+    T->>T: remove it from lockedFunds
+    T-->>S: ok, transaction index and received amount
+  else not executed
+    L-->>T: error
+    T->>T: remove it from lockedFunds, return the credit
+    T-->>S: err, the user can try again
+  else outcome unknown
+    L--xT: call failed
+    Note over T: the amount stays in lockedFunds until resolveWithdrawal
+    T--xS: throws, do not refund the user
+  end
+```
 
 ### API documentation
 
 Full API documentation can be found [here](https://mops.one/token-handler/docs/lib).
 
+## Migration guide
+
+### Upgrading from 0.0.4
+
+Version 0.0.4 stored the result of `share()`. The current `TokenHandler` is a record that can be stored directly. Convert the old data with `Migration.migrateStableDataV1`:
+
+```motoko
+import Migration "mo:token-handler/Migration";
+
+let handler = Migration.migrateStableDataV1(
+  oldStableData, // : Migration.StableDataV1
+  {
+    ownPrincipal;
+    triggerOnNotifications = true;
+  },
+);
+```
+
+The function needs the principal of the canister, which is not available inside a `with migration` expression. Keep the old variable during the first upgrade and convert it in the actor body. Drop the variable in the next upgrade. Like an upgrade within version 0.0.4, the migration unfreezes a frozen handler.
+
+Users that were locked in the old data are in `unresolvedConsolidations` afterwards. If no consolidation is missing on the ledger for such a user then settle it as not executed, this only unlocks the user. The old data has only the sum of the locked withdrawals. It is in `unresolvedWithdrawals` as one withdrawal from the pool with the id 0.
+
+### Upgrading from a development version
+
+Canisters that store the `TokenHandler` record of a commit from `04fedae` to `864b4c6` need `Migration.migrateStableDataV2`, because the record has new fields. The function can be called in a `with migration` expression:
+
+```motoko
+import Principal "mo:core/Principal";
+import TokenHandler "mo:token-handler";
+import Migration "mo:token-handler/Migration";
+
+(
+  with migration = func(old : { handler : Migration.StableDataV2 }) : {
+    handler : TokenHandler.TokenHandler;
+  } = { handler = Migration.migrateStableDataV2(old.handler) }
+)
+persistent actor class Service() = self {
+  // the initial value is only used for a new canister
+  let handler = TokenHandler.new({
+    ownPrincipal = Principal.fromActor(self);
+    initialFee = 0;
+    triggerOnNotifications = true;
+  });
+};
+```
+
+Locked users and withdrawals are taken over in the same way as from version 0.0.4. A frozen handler stays frozen. The migration works only once. Remove the expression right after the upgrade, otherwise the next upgrade is refused. The data stays unchanged in that case.
+
 ## Implementation
 
-We have the following modules:
+Apps import only the modules in `src/`:
 
-|Module|Description|
-|---|---|
-|icrc1-api|ICRC1 type and interface definitions|
-|icrc1-agent|Catches async errors, its functions never throw, simplified argument, no error inspection (pass-through), no retries|
-|icrc84-helper|Easy access to subaccounts with embedded principal, amount arguments have their fee application "reversed", catches BadFee errors, tracks fee changes, stateless except for fee value, no retries|
+| Module              | Description                                                       |
+| ------------------- | ----------------------------------------------------------------- |
+| lib                 | Public functions, invariant check, freezing                       |
+| TokenHandlerContext | Connects a handler with its ledger and the log of the application |
+| Migration           | Converts stable data of older versions                            |
 
-Dependency graph:
+The modules in `src/internal/` are not part of the public interface and can change in any version:
+
+| Module            | Description                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| types             | State and event types                                                                   |
+| DepositManager    | Notifications and consolidation                                                         |
+| AllowanceManager  | Deposits via an allowance                                                               |
+| WithdrawalManager | Withdrawals                                                                             |
+| CreditManager     | Pool and credit changes                                                                 |
+| FeeManager        | Surcharge and the ledger fees reserved for queued deposits                              |
+| Data              | Registry with credit, deposit and lock of each user                                     |
+| icrc84-helper     | Tracks the ledger fee, amounts include the fee, deposit accounts are given by principal |
+| Transfer          | Runs one transfer so that its bookkeeping cannot get lost, classifies failed calls      |
+| icrc1-agent       | Ledger calls that never throw                                                           |
+| icrc1-api         | Types of an ICRC-1 and ICRC-2 ledger                                                    |
+
+Main dependencies (`types` and `icrc1-api` are used by most modules and left out):
+
 ```mermaid
 flowchart TD
-  A[icrc84-helper] --> B[icrc1-agent]
-  B --> C[icrc1-api]
-  D[CreditManager] --> E[IntMap]
-  F[AccountManager] --> G[DepositRegistry] --> H[NatMapWithLock]
-  F --> D
-  F --> A
+  X[TokenHandlerContext] --> L[lib]
+  L --> D[DepositManager]
+  L --> AM[AllowanceManager]
+  L --> W[WithdrawalManager]
+  L --> CM[CreditManager]
+  L --> FM[FeeManager]
+  L --> A[icrc84-helper]
+  L --> DA[Data]
+  D --> FM
+  AM --> FM
+  W --> FM
+  W --> CM
+  D --> A
+  AM --> A
+  W --> A
+  FM --> A
+  CM --> DA
+  FM --> DA
+  D --> DA
+  AM --> DA
+  W --> DA
+  A --> B[icrc1-agent]
+  D --> B
+  AM --> B
+  W --> B
+  D --> T[Transfer]
+  AM --> T
+  W --> T
+  B --> T
 ```
 
 ## Copyright
 
-MR Research AG, 2023-2025
+MR Research AG, 2023 - 2025
 
 ## Authors
 

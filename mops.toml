@@ -1,19 +1,22 @@
 [package]
 name = "token-handler"
-version = "0.0.4"
+version = "0.1.0"
 description = "Complete management of user withdrawals and deposits"
 repository = "https://github.com/research-ag/token-handler"
 keywords = [ "defi", "icrc-1", "icrc-2", "deposits", "subaccount" ]
 license = "Apache-2.0"
 
 [dependencies]
-base = "0.14.9"
-icrc-84 = "0.1.0"
+core = "2.6.2"
+icrc-84 = "0.1.4"
 
 [dev-dependencies]
-test = "2.1.1"
-vector = "0.4.1"
-async-test = "0.0.1"
+async-test = "0.1.0"
 
 [toolchain]
-moc = "0.14.0"
+moc = "2.3.1"
+pocket-ic = "16.1.0"
+mo-fmt = "0.5.0"
+
+[requirements]
+moc = "2.2.0"

@@ -1,7 +1,16 @@
 [dependencies]
-base = "0.14.8"
-vector = "0.4.1"
-icrc-84 = "0.1.0"
+core = "2.6.2"
+icrc-84 = "0.1.4"
+token-handler = "../"
+# In your own project:
+# token-handler = "0.1.0"
 
 [toolchain]
-moc = "0.14.8"
+moc = "2.3.1"
+pocket-ic = "16.1.0"
+
+[canisters.shop]
+main = "shop.mo"
+
+[canisters.icrc84]
+main = "icrc84.mo"

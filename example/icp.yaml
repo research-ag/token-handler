@@ -1,0 +1,14 @@
+canisters:
+  - name: shop
+    recipe:
+      type: "@dfinity/motoko@v5.1.0"
+    # ICP ledger, price of 1 ICP
+    init_args: '(principal "ryjl3-tyaaa-aaaaa-aaaba-cai", 100_000_000 : nat)'
+
+  - name: icrc84
+    recipe:
+      type: "@dfinity/motoko@v5.1.0"
+
+networks:
+  - name: local
+    mode: managed
