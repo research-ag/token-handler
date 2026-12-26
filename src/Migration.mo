@@ -1,9 +1,9 @@
-import List "mo:core/pure/List";
 import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Order "mo:core/Order";
 import Principal "mo:core/Principal";
 import Set "mo:core/Set";
+import List "mo:core/pure/List";
 
 import { Data } "internal/Data";
 import Types "internal/types";
@@ -13,11 +13,14 @@ import Types "internal/types";
 /// - `migrateStableDataV1`: the data that token-handler <= 0.0.4 produces with `share()`
 /// - `migrateStableDataV2`: the record of development versions before 0.1.0
 module {
-
   /// Red-black tree of the package `base`, as version 0.0.4 stored it.
   type Tree<K, V> = {
-    /// Color, left subtree, key with value, right subtree. The value is null if the key was deleted.
-    #node : ({ #R; #B }, Tree<K, V>, (K, ?V), Tree<K, V>);
+    /// Color, left subtree, key with value, right subtree. The value is null if the key was
+    /// deleted.
+    #node : ({
+      #R;
+      #B;
+    }, Tree<K, V>, (K, ?V), Tree<K, V>);
     /// Empty tree.
     #leaf;
   };
@@ -45,7 +48,10 @@ module {
       credit_sum : Nat;
       deposits_count : Nat;
       deposit_sum : Nat;
-      unusable_deposit : { correct : Bool; sum : Nat };
+      unusable_deposit : {
+        correct : Bool;
+        sum : Nat;
+      };
     };
     depositManager : {
       totalConsolidated : Nat;
@@ -54,14 +60,21 @@ module {
       underwayFunds : Nat;
     };
     creditManager : { pool : Nat };
-    feeManager : { surcharge : Nat; outstandingFees : Nat };
+    feeManager : {
+      surcharge : Nat;
+      outstandingFees : Nat;
+    };
     ledger : { fee : Nat };
-    withdrawalManager : { totalWithdrawn : Nat; lockedFunds : Nat };
+    withdrawalManager : {
+      totalWithdrawn : Nat;
+      lockedFunds : Nat;
+    };
     allowanceManager : { totalCredited : Nat };
   };
 
-  /// The `TokenHandler` record of the development versions before 0.1.0 (commits 04fedae to 864b4c6). It does not
-  /// store transfers with an unknown outcome. The fields have the same meaning as in `Types.TokenHandler`.
+  /// The `TokenHandler` record of the development versions before 0.1.0 (commits 04fedae to
+  /// 864b4c6). It does not store transfers with an unknown outcome. The fields have the same
+  /// meaning as in `Types.TokenHandler`.
   public type StableDataV2 = {
     ownPrincipal : Principal;
     data : Data.Data<Principal>;
@@ -72,9 +85,18 @@ module {
       var underwayFunds : Nat;
     };
     creditManager : { var pool : Nat };
-    feeManager : { var surcharge : Nat; var outstandingFees : Nat };
-    ledger : { var fee : Nat; var feeLock : Bool };
-    withdrawalManager : { var totalWithdrawn : Nat; var lockedFunds : Nat };
+    feeManager : {
+      var surcharge : Nat;
+      var outstandingFees : Nat;
+    };
+    ledger : {
+      var fee : Nat;
+      var feeLock : Bool;
+    };
+    withdrawalManager : {
+      var totalWithdrawn : Nat;
+      var lockedFunds : Nat;
+    };
     allowanceManager : { var totalCredited : Nat };
     var triggerOnNotifications : Bool;
     var isFrozen_ : Bool;
@@ -91,7 +113,10 @@ module {
         case (#leaf) {};
         case (#node(_, left, (k, v), right)) {
           // deleted entries stay in the tree with value `null`
-          switch v { case (?x) map.add(compare, k, x); case null {} };
+          switch v {
+            case (?x) map.add(compare, k, x);
+            case null {};
+          };
           stack := ?(left, ?(right, stack));
         };
       };
@@ -99,29 +124,45 @@ module {
     map;
   };
 
-  /// The users that are locked in the old data. No call can be in flight during an upgrade, hence nothing else would
-  /// unlock them. Either the outcome of a consolidation is unknown, or a notification trapped.
+  /// The users that are locked in the old data. No call can be in flight during an upgrade, hence
+  /// nothing else would unlock them. Either the outcome of a consolidation is unknown, or a
+  /// notification trapped.
   func unresolvedConsolidations(tree : Map.Map<Principal, Value>) : Set.Set<Principal> {
     let res = Set.empty<Principal>();
     for ((p, v) in tree.entries()) if (v.lock) res.add(p);
     res;
   };
 
-  /// The old data contains only the sum of the locked withdrawals. It becomes one withdrawal from the pool with id 0.
-  /// If it is settled as not executed then the administrator can give the credit to its owner with `creditUser`.
-  func unresolvedWithdrawals(locked : Nat, ownPrincipal : Principal) : Map.Map<Nat, Types.Withdrawal> {
+  /// The old data contains only the sum of the locked withdrawals. It becomes one withdrawal from
+  /// the pool with id 0. If it is settled as not executed then the administrator can give the
+  /// credit to its owner with `creditUser`.
+  func unresolvedWithdrawals(
+    locked : Nat,
+    ownPrincipal : Principal,
+  ) : Map.Map<Nat, Types.Withdrawal> {
     let res = Map.empty<Nat, Types.Withdrawal>();
-    if (locked > 0) res.add(0, { p = null; to = { owner = ownPrincipal; subaccount = null }; creditAmount = locked; withdrawn = locked });
+    if (locked > 0) res.add(0, {
+      p = null;
+      to = {
+        owner = ownPrincipal;
+        subaccount = null;
+      };
+      creditAmount = locked;
+      withdrawn = locked;
+    });
     res;
   };
 
-  /// Converts the stable data of version 0.0.4 into a handler. Does not change `old`, but shares its values:
-  /// do not use `old` afterwards.
-  /// The values are shared between the two trees of the old data (mutable records). This sharing is preserved.
-  /// `isFrozen` was never part of the old stable data: like an upgrade with <= 0.0.4, the migration unfreezes the handler.
+  /// Converts the stable data of version 0.0.4 into a handler. Does not change `old`, but shares
+  /// its values: do not use `old` afterwards. The values are shared between the two trees of the
+  /// old data (mutable records). This sharing is preserved. `isFrozen` was never part of the old
+  /// stable data: like an upgrade with <= 0.0.4, the migration unfreezes the handler.
   public func migrateStableDataV1(
     old : StableDataV1,
-    options : { ownPrincipal : Principal; triggerOnNotifications : Bool },
+    options : {
+      ownPrincipal : Principal;
+      triggerOnNotifications : Bool;
+    },
   ) : Types.TokenHandler = migrateStableDataV2({
     ownPrincipal = options.ownPrincipal;
     data = {
@@ -156,7 +197,10 @@ module {
       var surcharge = old.feeManager.surcharge;
       var outstandingFees = old.feeManager.outstandingFees;
     };
-    ledger = { var fee = old.ledger.fee; var feeLock = false };
+    ledger = {
+      var fee = old.ledger.fee;
+      var feeLock = false;
+    };
     withdrawalManager = {
       var totalWithdrawn = old.withdrawalManager.totalWithdrawn;
       var lockedFunds = old.withdrawalManager.lockedFunds;
@@ -168,9 +212,9 @@ module {
     var isFrozen_ = false;
   });
 
-  /// Converts the record of a development version before 0.1.0 into the current one. It can be called in a
-  /// `with migration` expression. The registry of users is taken over without a copy: do not use `old` afterwards.
-  /// A frozen handler stays frozen.
+  /// Converts the record of a development version before 0.1.0 into the current one. It can be
+  /// called in a `with migration` expression. The registry of users is taken over without a copy:
+  /// do not use `old` afterwards. A frozen handler stays frozen.
   public func migrateStableDataV2(old : StableDataV2) : Types.TokenHandler = {
     ownPrincipal = old.ownPrincipal;
     data = old.data;
@@ -183,7 +227,10 @@ module {
     };
     creditManager = old.creditManager;
     feeManager = old.feeManager;
-    ledger = { var fee = old.ledger.fee; var feeLock = false };
+    ledger = {
+      var fee = old.ledger.fee;
+      var feeLock = false;
+    };
     withdrawalManager = {
       var totalWithdrawn = old.withdrawalManager.totalWithdrawn;
       var lockedFunds = old.withdrawalManager.lockedFunds;

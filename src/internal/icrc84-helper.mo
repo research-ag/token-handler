@@ -1,7 +1,7 @@
 import ICRC84 "mo:icrc-84";
 
-import ICRC1 "icrc1-api";
 import ICRC1Agent "icrc1-agent";
+import ICRC1 "icrc1-api";
 import Types "types";
 
 /// This module wraps around the icrc1-agent and further simplifies the arguments
@@ -14,7 +14,6 @@ import Types "types";
 /// The tracked value is updated by `loadFee` and after a #BadFee error (`checkFee`, `refreshFee`).
 /// The functions in this module do not retry any ledger calls if they fail.
 module {
-
   /// Balance of a deposit account.
   type BalanceResult = ICRC1Agent.BalanceResult;
 
@@ -49,8 +48,8 @@ module {
     ignore ctx.assertInvariant();
   };
 
-  /// Reads the fee from the ledger and updates the tracked value. Only one call runs at a time (`feeLock`).
-  /// Returns null if another `loadFee` is underway or the call failed.
+  /// Reads the fee from the ledger and updates the tracked value. Only one call runs at a time
+  /// (`feeLock`). Returns null if another `loadFee` is underway or the call failed.
   public func loadFee(self : Ledger, ctx : Types.TokenHandlerContext) : async* ?Nat {
     ignore ctx.assertInvariant();
     if (self.feeLock) return null;
@@ -68,11 +67,15 @@ module {
     } finally self.feeLock := false; // also runs if the log function of the application traps
   };
 
-  /// Handles a #BadFee error for a transfer whose source or destination was chosen by a user.
-  /// The reported fee is not necessarily the ledger fee. For example, a transfer to the minting account
-  /// has fee 0. Hence we ask the ledger for its fee.
-  /// Returns true if the tracked fee was right, i.e. the ledger wants a special fee for this transfer.
-  public func refreshFee(self : Ledger, usedFee : Nat, ctx : Types.TokenHandlerContext) : async* Bool {
+  /// Handles a #BadFee error for a transfer whose source or destination was chosen by a user. The
+  /// reported fee is not necessarily the ledger fee. For example, a transfer to the minting account
+  /// has fee 0. Hence we ask the ledger for its fee. Returns true if the tracked fee was right,
+  /// i.e. the ledger wants a special fee for this transfer.
+  public func refreshFee(
+    self : Ledger,
+    usedFee : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* Bool {
     if (self.fee != usedFee) return false; // was updated in the meantime
     (await* loadFee(self, ctx)) == ?usedFee;
   };
@@ -95,23 +98,64 @@ module {
     );
   };
 
-  // The three functions below only make the ledger call. They do not touch any state and do not call
-  // back into the application. They must run inside a self-call which also does the bookkeeping, see the
-  // callers in the managers. `fee` is passed explicitly because the tracked fee can change before the self-call runs.
-  // They never throw.
+  // The three functions below only make the ledger call. They do not touch any state and do not
+  // call back into the application. They must run inside a self-call which also does the
+  // bookkeeping, see the callers in the managers. `fee` is passed explicitly because the tracked
+  // fee can change before the self-call runs. They never throw.
 
   /// Consolidate funds into the main account. `amount - fee` is received.
-  public func consolidate(p : Principal, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
-    await* ICRC1Agent.transfer(ctx.api, ?ICRC84.toSubaccount(p), { owner = ctx.ownPrincipal; subaccount = null }, amount - fee, fee);
+  public func consolidate(
+    p : Principal,
+    amount : Nat,
+    fee : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* TransferResult {
+    await* ICRC1Agent.transfer(
+      ctx.api,
+      ?ICRC84.toSubaccount(p),
+      {
+        owner = ctx.ownPrincipal;
+        subaccount = null;
+      },
+      amount - fee,
+      fee,
+    );
   };
 
   /// Send `amount` out from the main account. `amount - fee` is received.
-  public func send(to : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* TransferResult {
-    await* ICRC1Agent.transfer(ctx.api, null, to, amount - fee, fee);
+  public func send(
+    to : ICRC1.Account,
+    amount : Nat,
+    fee : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* TransferResult {
+    await* ICRC1Agent.transfer(
+      ctx.api,
+      null,
+      to,
+      amount - fee,
+      fee,
+    );
   };
 
   /// Draw `amount` from an allowance into the main account. `amount - fee` is received.
-  public func draw(p : Principal, from : ICRC1.Account, amount : Nat, fee : Nat, ctx : Types.TokenHandlerContext) : async* DrawResult {
-    await* ICRC1Agent.transfer_from(ctx.api, from, { owner = ctx.ownPrincipal; subaccount = null }, amount - fee, ?ICRC84.toSubaccount(p), fee);
+  public func draw(
+    p : Principal,
+    from : ICRC1.Account,
+    amount : Nat,
+    fee : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* DrawResult {
+    await* ICRC1Agent.transfer_from(
+      ctx.api,
+      from,
+      {
+        owner = ctx.ownPrincipal;
+        subaccount = null;
+      },
+      amount - fee,
+      ?ICRC84.toSubaccount(p),
+      fee,
+    );
   };
 };

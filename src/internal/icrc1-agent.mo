@@ -1,7 +1,7 @@
 import R "mo:core/Result";
 
-import ICRC1 "icrc1-api";
 import Transfer "Transfer";
+import ICRC1 "icrc1-api";
 
 /// This module is built on top of icrc1-api.
 /// It wraps the ICRC1 ledger API calls in try-catch blocks
@@ -14,10 +14,10 @@ import Transfer "Transfer";
 /// They are always set to `null`.
 /// The `fee` argument is always required and passed on to the ledger.
 ///
-/// Errors returned by the ledger are passed on unchanged.
-/// If the call itself fails then `Transfer.classify` decides whether the ledger can have executed the transfer.
-/// This module does not try to be smart about fees and does not try to auto-detect the ledger fee.
-/// It does not deal with race conditions and concurrency issues between ledger calls.
+/// Errors returned by the ledger are passed on unchanged. If the call itself fails then
+/// `Transfer.classify` decides whether the ledger can have executed the transfer. This module does
+/// not try to be smart about fees and does not try to auto-detect the ledger fee. It does not deal
+/// with race conditions and concurrency issues between ledger calls.
 ///
 /// This module is general-purpose. It is not specific to the TokenHandler.
 module {
@@ -51,7 +51,8 @@ module {
     };
   };
 
-  /// Transfers `amount` from a subaccount of the canister. `to` receives `amount`, the fee is charged on top.
+  /// Transfers `amount` from a subaccount of the canister. `to` receives `amount`, the fee is
+  /// charged on top.
   public func transfer(
     api : ICRC1.API,
     from_subaccount : ?ICRC1.Subaccount,

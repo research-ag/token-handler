@@ -13,8 +13,9 @@ module {
 
   /// Rebuilds the books from the logged events alone, per user.
   ///
-  /// An event is logged after its operation was booked, hence the events of concurrent operations can be in
-  /// another order than the bookings. Values can be negative in between, only the result counts.
+  /// An event is logged after its operation was booked, hence the events of concurrent operations
+  /// can be in another order than the bookings. Values can be negative in between, only the result
+  /// counts.
   public class Books() {
     /// An amount for each user.
     type Balances = Map.Map<Principal, Int>;
@@ -36,13 +37,17 @@ module {
     var totalWithdrawn = 0;
     /// Credit in the pool.
     var pool : Int = 0;
-    /// The handler pool plus the fees reserved for deposits. The log does not always tell how a fee change
-    /// is split between the two, because the fee can change between a consolidation and its event.
+    /// The handler pool plus the fees reserved for deposits. The log does not always tell how a fee
+    /// change is split between the two, because the fee can change between a consolidation and its
+    /// event.
     var handlerPoolAndFees : Int = 0;
 
     /// Adds `delta` to the balance of `p`.
     func change(map : Balances, p : Principal, delta : Int) {
-      let old = switch (map.get(p)) { case (?n) n; case null 0 };
+      let old = switch (map.get(p)) {
+        case (?n) n;
+        case null 0;
+      };
       map.add(p, old + delta);
     };
 
@@ -56,7 +61,12 @@ module {
     /// Books one event.
     public func apply((p, event) : Event) {
       switch event {
-        case (#newDeposit { depositInc; creditInc; ledgerFee; surcharge }) {
+        case (#newDeposit {
+          depositInc;
+          creditInc;
+          ledgerFee;
+          surcharge;
+        }) {
           change(deposits, p, depositInc);
           change(credits, p, creditInc);
           handlerPoolAndFees += ledgerFee + surcharge;
@@ -65,7 +75,11 @@ module {
           change(deposits, p, value);
           change(credits, p, value);
         };
-        case (#consolidated { deducted; credited; fee }) {
+        case (#consolidated {
+          deducted;
+          credited;
+          fee;
+        }) {
           assert deducted == credited + fee;
           change(deposits, p, -deducted);
           totalConsolidated += credited;
@@ -79,7 +93,11 @@ module {
           pool += value;
           change(credits, p, -value);
         };
-        case (#allowanceDrawn { amount; credited; surcharge }) {
+        case (#allowanceDrawn {
+          amount;
+          credited;
+          surcharge;
+        }) {
           assert amount == credited + surcharge;
           totalDrawn += amount;
           change(credits, p, credited);
@@ -89,7 +107,11 @@ module {
           change(locked, p, value);
           if (p == noPrincipal) pool -= value else change(credits, p, -value);
         };
-        case (#withdraw { amount; withdrawn; surcharge }) {
+        case (#withdraw {
+          amount;
+          withdrawn;
+          surcharge;
+        }) {
           assert amount == withdrawn + surcharge;
           change(locked, p, -amount);
           totalWithdrawn += withdrawn;
@@ -123,19 +145,31 @@ module {
         handlerPoolAndFees = s.credit.pool + s.feeManager.outstandingFees : Int;
       };
       if (fromEvents != fromHandler) {
-        Debug.print("books from events: " # debug_show fromEvents # "\nbooks of handler: " # debug_show fromHandler);
+        Debug.print(
+          "books from events: "
+          # debug_show fromEvents
+          # "\nbooks of handler: "
+          # debug_show fromHandler
+        );
         return false;
       };
       for ((p, credit) in credits.entries()) {
         if (handler.userCredit(p) != credit) {
-          Debug.print("credit from events: " # debug_show (p, credit) # ", from handler: " # debug_show handler.userCredit(p));
+          Debug.print(
+            "credit from events: "
+            # debug_show (p, credit)
+            # ", from handler: "
+            # debug_show handler.userCredit(p)
+          );
           return false;
         };
       };
       for ((p, deposit) in deposits.entries()) {
         switch (handler.trackedDeposit(p)) {
           case (?d) if (d != deposit) {
-            Debug.print("deposit from events: " # debug_show (p, deposit) # ", from handler: " # debug_show d);
+            Debug.print(
+              "deposit from events: " # debug_show (p, deposit) # ", from handler: " # debug_show d
+            );
             return false;
           };
           case null {}; // locked
@@ -185,7 +219,9 @@ module {
     public func hasEvents(expected : [TokenHandler.LogEvent]) : Bool {
       let actual = eventsSinceLastCheck();
       if (actual != expected) {
-        Debug.print("expected events: " # debug_show expected # "\nactual events: " # debug_show actual);
+        Debug.print(
+          "expected events: " # debug_show expected # "\nactual events: " # debug_show actual
+        );
         return false;
       };
       matchesBooks();

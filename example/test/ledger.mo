@@ -8,7 +8,10 @@ import Runtime "mo:core/Runtime";
 /// The part of an ICRC-1 and ICRC-2 ledger that the examples need. For tests only.
 actor class Ledger(initialFee : Nat) {
   /// An account on the ledger. A missing subaccount is the same as 32 zero bytes.
-  public type Account = { owner : Principal; subaccount : ?Blob };
+  public type Account = {
+    owner : Principal;
+    subaccount : ?Blob;
+  };
 
   /// Balance of each account.
   let balances = Map.empty<Account, Nat>();
@@ -22,12 +25,17 @@ actor class Ledger(initialFee : Nat) {
   var failAfterTransfer = false;
 
   /// Order of accounts. A missing subaccount equals 32 zero bytes, like on a real ledger.
-  func compare(a : Account, b : Account) : Order.Order = switch (Principal.compare(a.owner, b.owner)) {
+  func compare(a : Account, b : Account) : Order.Order = switch (
+    Principal.compare(a.owner, b.owner)
+  ) {
     case (#equal) Blob.compare(bytes(a), bytes(b));
     case c c;
   };
   /// Order of the keys of `allowances`: (owner of the tokens, spender).
-  func compare2(a : (Account, Account), b : (Account, Account)) : Order.Order = switch (compare(a.0, b.0)) {
+  func compare2(
+    a : (Account, Account),
+    b : (Account, Account),
+  ) : Order.Order = switch (compare(a.0, b.0)) {
     case (#equal) compare(a.1, b.1);
     case c c;
   };
@@ -64,7 +72,12 @@ actor class Ledger(initialFee : Nat) {
   };
 
   /// Executes a transfer. `from` pays `amount` plus the fee. Returns the block index.
-  func move(from : Account, to : Account, amount : Nat, expectedFee : ?Nat) : {
+  func move(
+    from : Account,
+    to : Account,
+    amount : Nat,
+    expectedFee : ?Nat,
+  ) : {
     #Ok : Nat;
     #Err : TransferError;
   } {
@@ -90,11 +103,26 @@ actor class Ledger(initialFee : Nat) {
   func fail() : async () { Runtime.trap("failure after the transfer") };
 
   /// See ICRC-1. Ignores `memo` and `created_at_time`.
-  public shared ({ caller }) func icrc1_transfer(args : { from_subaccount : ?Blob; to : Account; amount : Nat; fee : ?Nat; memo : ?Blob; created_at_time : ?Nat64 }) : async {
+  public shared ({ caller }) func icrc1_transfer(args : {
+    from_subaccount : ?Blob;
+    to : Account;
+    amount : Nat;
+    fee : ?Nat;
+    memo : ?Blob;
+    created_at_time : ?Nat64;
+  }) : async {
     #Ok : Nat;
     #Err : TransferError;
   } {
-    let result = move({ owner = caller; subaccount = args.from_subaccount }, args.to, args.amount, args.fee);
+    let result = move(
+      {
+        owner = caller;
+        subaccount = args.from_subaccount;
+      },
+      args.to,
+      args.amount,
+      args.fee,
+    );
     if (failAfterTransfer) {
       failAfterTransfer := false;
       await fail(); // commits the transfer, then traps
@@ -103,25 +131,48 @@ actor class Ledger(initialFee : Nat) {
   };
 
   /// See ICRC-2. Charges no fee.
-  public shared ({ caller }) func icrc2_approve(args : { from_subaccount : ?Blob; spender : Account; amount : Nat }) : async {
+  public shared ({ caller }) func icrc2_approve(args : {
+    from_subaccount : ?Blob;
+    spender : Account;
+    amount : Nat;
+  }) : async {
     #Ok : Nat;
   } {
-    allowances.add(compare2, ({ owner = caller; subaccount = args.from_subaccount }, args.spender), args.amount);
+    allowances.add(compare2, ({
+      owner = caller;
+      subaccount = args.from_subaccount;
+    }, args.spender), args.amount);
     #Ok 0;
   };
 
   /// See ICRC-2. The allowance must cover `amount` plus the fee.
-  public shared ({ caller }) func icrc2_transfer_from(args : { spender_subaccount : ?Blob; from : Account; to : Account; amount : Nat; fee : ?Nat; memo : ?Blob; created_at_time : ?Nat64 }) : async {
+  public shared ({ caller }) func icrc2_transfer_from(args : {
+    spender_subaccount : ?Blob;
+    from : Account;
+    to : Account;
+    amount : Nat;
+    fee : ?Nat;
+    memo : ?Blob;
+    created_at_time : ?Nat64;
+  }) : async {
     #Ok : Nat;
     #Err : TransferError or { #InsufficientAllowance : { allowance : Nat } };
   } {
-    let key = (args.from, { owner = caller; subaccount = args.spender_subaccount });
+    let key = (args.from, {
+      owner = caller;
+      subaccount = args.spender_subaccount;
+    });
     let allowance = switch (allowances.get(compare2, key)) {
       case (?n) n;
       case null 0;
     };
     if (allowance < args.amount + fee) return #Err(#InsufficientAllowance { allowance });
-    let result = move(args.from, args.to, args.amount, args.fee);
+    let result = move(
+      args.from,
+      args.to,
+      args.amount,
+      args.fee,
+    );
     switch result {
       case (#Ok _) allowances.add(compare2, key, allowance - args.amount - fee : Nat);
       case (#Err _) {};

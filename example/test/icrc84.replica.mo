@@ -1,7 +1,6 @@
 import Error "mo:core/Error";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
-
 import ICRC84 "mo:icrc-84";
 
 import Example "../icrc84";
@@ -12,7 +11,10 @@ import Stranger "stranger";
 actor Test {
   /// Error message of `f`, `null` if it does not fail.
   func failure(f : () -> async* ()) : async* ?Text {
-    try { await* f(); null } catch e ?e.message();
+    try {
+      await* f();
+      null;
+    } catch e ?e.message();
   };
 
   /// Called by `mops test`. Traps if a check fails.
@@ -24,7 +26,10 @@ actor Test {
     let a = Principal.fromActor(ledgerA);
     let b = Principal.fromActor(ledgerB);
     let user = Principal.fromActor(Test);
-    let wallet = { owner = user; subaccount = null };
+    let wallet = {
+      owner = user;
+      subaccount = null;
+    };
     let depositAccount = {
       owner = Principal.fromActor(service);
       subaccount = ?ICRC84.toSubaccount(user);
@@ -45,14 +50,33 @@ actor Test {
 
     // an empty list stands for all tokens, tokens without credit are included
     let all = await service.icrc84_query([]);
-    assert all.size() == 2 and all[0].1 == { credit = 0; tracked_deposit = ?0 };
+    assert all.size() == 2 and all[0].1 == {
+      credit = 0;
+      tracked_deposit = ?0;
+    };
 
     // errors of the standard
-    let invalid = { owner = user; subaccount = ?("short" : Blob) };
-    assert (await* failure(func() : async* () { ignore await service.icrc84_token_info(user) })) == ?"UnknownToken";
-    assert (await* failure(func() : async* () { ignore await service.icrc84_query([a, user]) })) == ?"UnknownToken";
-    assert (await* failure(func() : async* () { ignore await service.icrc84_notify({ token = user }) })) == ?"UnknownToken";
-    assert (await* failure(func() : async* () { ignore await service.icrc84_withdraw({ to = invalid; amount = 100; token = a; expected_fee = null }) })) == ?"InvalidSubaccount";
+    let invalid = {
+      owner = user;
+      subaccount = ?("short" : Blob);
+    };
+    assert (
+      await* failure(func() : async* () { ignore await service.icrc84_token_info(user) })
+    ) == ?"UnknownToken";
+    assert (
+      await* failure(func() : async* () { ignore await service.icrc84_query([a, user]) })
+    ) == ?"UnknownToken";
+    assert (
+      await* failure(func() : async* () { ignore await service.icrc84_notify({ token = user }) })
+    ) == ?"UnknownToken";
+    assert (await* failure(func() : async* () {
+      ignore await service.icrc84_withdraw({
+        to = invalid;
+        amount = 100;
+        token = a;
+        expected_fee = null;
+      });
+    })) == ?"InvalidSubaccount";
 
     // deposit via direct transfer
     await ledgerA.mint(depositAccount, 1_010);
@@ -80,34 +104,66 @@ actor Test {
       from = wallet;
       expected_fee = null;
     };
-    assert (await service.icrc84_deposit({ deposit with expected_fee = ?1 })) == #Err(#BadFee({ expected_fee = 10 }));
-    assert (await service.icrc84_deposit({ deposit with amount = 0 })) == #Err(#AmountBelowMinimum({}));
-    let #Ok({ credit_inc = 500; credit = 1_500 }) = await service.icrc84_deposit({
-      deposit with expected_fee = ?10
+    assert (
+      await service.icrc84_deposit({ deposit with expected_fee = ?1 })
+    ) == #Err(#BadFee({ expected_fee = 10 }));
+    assert (
+      await service.icrc84_deposit({ deposit with amount = 0 })
+    ) == #Err(#AmountBelowMinimum({}));
+    let #Ok({
+      credit_inc = 500;
+      credit = 1_500;
+    }) = await service.icrc84_deposit({
+      deposit with expected_fee = ?10;
     }) else Runtime.trap("deposit");
-    let #Err(#TransferError _) = await service.icrc84_deposit(deposit) else Runtime.trap("the allowance is used up");
+    let #Err(#TransferError _) = await service.icrc84_deposit(deposit) else Runtime.trap(
+      "the allowance is used up"
+    );
 
     // withdrawal
     let withdrawal = {
-      to = { owner = user; subaccount = ?ICRC84.toSubaccount(user) };
+      to = {
+        owner = user;
+        subaccount = ?ICRC84.toSubaccount(user);
+      };
       amount = 1_500;
       token = a;
       expected_fee = null;
     };
-    assert (await service.icrc84_withdraw({ withdrawal with amount = 10 })) == #Err(#AmountBelowMinimum({}));
-    assert (await service.icrc84_withdraw({ withdrawal with amount = 1_501 })) == #Err(#InsufficientCredit({}));
-    assert (await service.icrc84_withdraw({ withdrawal with expected_fee = ?1 })) == #Err(#BadFee({ expected_fee = 10 }));
-    let #Ok({ amount = 1_490 }) = await service.icrc84_withdraw(withdrawal) else Runtime.trap("withdrawal");
+    assert (
+      await service.icrc84_withdraw({ withdrawal with amount = 10 })
+    ) == #Err(#AmountBelowMinimum({}));
+    assert (
+      await service.icrc84_withdraw({ withdrawal with amount = 1_501 })
+    ) == #Err(#InsufficientCredit({}));
+    assert (
+      await service.icrc84_withdraw({ withdrawal with expected_fee = ?1 })
+    ) == #Err(#BadFee({ expected_fee = 10 }));
+    let #Ok(
+      { amount = 1_490 }
+    ) = await service.icrc84_withdraw(withdrawal) else Runtime.trap("withdrawal");
     assert (await ledgerA.icrc1_balance_of(withdrawal.to)) == 1_490;
-    assert (await service.icrc84_query([a])) == [(a, { credit = 0; tracked_deposit = ?0 })];
-    assert (await ledgerA.icrc1_balance_of({ owner = Principal.fromActor(service); subaccount = null })) == 0;
+    assert (await service.icrc84_query([a])) == [(a, {
+      credit = 0;
+      tracked_deposit = ?0;
+    })];
+    assert (await ledgerA.icrc1_balance_of({
+      owner = Principal.fromActor(service);
+      subaccount = null;
+    })) == 0;
 
-    // The ledger executes a transfer but returns an error: the user is not refunded, the admin settles it.
+    // The ledger executes a transfer but returns an error: the user is not refunded, the admin
+    // settles it.
     await ledgerB.mint(depositAccount, 103);
     ignore await service.icrc84_notify({ token = b });
     while ((await ledgerB.icrc1_balance_of(depositAccount)) > 0) {}; // consolidated
     await ledgerB.failAfterNextTransfer();
-    let ?_ = await* failure(func() : async* () { ignore await service.icrc84_withdraw({ withdrawal with amount = 100; token = b }) }) else Runtime.trap("must throw");
+    let ?_ = await* failure(func() : async* () {
+      ignore await service.icrc84_withdraw({
+        withdrawal with amount = 100;
+        token = b;
+      });
+    }) else Runtime.trap("must throw");
     assert (await service.icrc84_query([b]))[0].1.credit == 0;
     let events = await service.events(0);
     let (_, _, _, #error _) = events[events.size() - 1] else Runtime.trap("#error event expected");

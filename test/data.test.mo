@@ -2,7 +2,10 @@
 import Nat "mo:core/Nat";
 import Runtime "mo:core/Runtime";
 
-import { Data; Entry } "../src/internal/Data";
+import {
+  Data;
+  Entry;
+} "../src/internal/Data";
 
 /// Key of the largest deposit that can be consolidated.
 func maxKey(data : Data.Data<Nat>, threshold : Nat, skip : Nat -> Bool) : ?Nat {

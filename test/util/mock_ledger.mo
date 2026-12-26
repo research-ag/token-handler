@@ -1,23 +1,30 @@
-import List "mo:core/List";
-
 import AsyncTester "mo:async-test";
+import List "mo:core/List";
 
 import ICRC1 "../../src/internal/icrc1-api";
 
 /// A ledger for tests of single calls.
 module {
-  /// Ledger whose responses are staged by the test. `null` stands for a reject.
-  /// A call without a staged response traps, hence a test that stages nothing asserts that no call is made.
-  /// The arguments of all calls are recorded.
+  /// Ledger whose responses are staged by the test. `null` stands for a reject. A call without a
+  /// staged response traps, hence a test that stages nothing asserts that no call is made. The
+  /// arguments of all calls are recorded.
   public class MockLedger(key : Text) {
     /// Responses of `fee`.
     public let fee_ = AsyncTester.SimpleStageTester<Nat>(false, key # " fee", null);
     /// Responses of `balance_of`.
     public let balance_ = AsyncTester.SimpleStageTester<Nat>(false, key # " balance", null);
     /// Responses of `transfer`.
-    public let transfer_ = AsyncTester.SimpleStageTester<ICRC1.TransferResult>(false, key # " transfer", null);
+    public let transfer_ = AsyncTester.SimpleStageTester<ICRC1.TransferResult>(
+      false,
+      key # " transfer",
+      null,
+    );
     /// Responses of `transfer_from`.
-    public let transfer_from_ = AsyncTester.SimpleStageTester<ICRC1.TransferFromResult>(false, key # " transfer_from", null);
+    public let transfer_from_ = AsyncTester.SimpleStageTester<ICRC1.TransferFromResult>(
+      false,
+      key # " transfer_from",
+      null,
+    );
 
     /// Arguments of all calls of `balance_of`.
     let balanceArgs = List.empty<ICRC1.Account>();
@@ -51,7 +58,9 @@ module {
     };
 
     /// Returns the next staged response of `transfer_from_`.
-    public shared func transfer_from(args : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
+    public shared func transfer_from(
+      args : ICRC1.TransferFromArgs
+    ) : async ICRC1.TransferFromResult {
       transferFromArgs.add(args);
       transfer_from_.call_result(await* transfer_from_.call());
     };

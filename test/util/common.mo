@@ -14,7 +14,10 @@ module {
   public func own() : Principal = Principal.fromBlob("\AA");
 
   /// Main account of that canister.
-  public func main() : ICRC1.Account = { owner = own(); subaccount = null };
+  public func main() : ICRC1.Account = {
+    owner = own();
+    subaccount = null;
+  };
 
   /// External account, with a subaccount so that a lost subaccount is noticed.
   public func external() : ICRC1.Account = {
@@ -61,7 +64,11 @@ module {
     });
     let journal = TestJournal.TestJournal(handler);
     let ctx = TokenHandlerContext.new(handler, api, journal.log);
-    { handler; ctx; journal };
+    {
+      handler;
+      ctx;
+      journal;
+    };
   };
 
   /// Result of `setup`.
@@ -77,18 +84,33 @@ module {
 
   /// Handler with a mock ledger. `fee` is fetched from it and `surcharge` is set.
   public func setup(options : Options) : async* Setup {
-    let { name; fee; surcharge } = options;
+    let {
+      name;
+      fee;
+      surcharge;
+    } = options;
     let ledger = MockLedger.MockLedger(name);
-    let { handler; ctx; journal } = createHandler(ledger, options.triggerOnNotifications);
+    let {
+      handler;
+      ctx;
+      journal;
+    } = createHandler(ledger, options.triggerOnNotifications);
 
     if (fee > 0) {
       ignore ledger.fee_.stage_unlocked(?fee);
       assert (await* handler.fetchFee(ctx)) == ?fee;
-      assert journal.hasEvents([#feeUpdated({ new = fee; old = 0; delta = 0 })]);
+      assert journal.hasEvents([#feeUpdated({
+        new = fee;
+        old = 0;
+        delta = 0;
+      })]);
     };
     if (surcharge > 0) {
       handler.setSurcharge(surcharge, ctx);
-      assert journal.hasEvents([#surchargeUpdated({ new = surcharge; old = 0 })]);
+      assert journal.hasEvents([#surchargeUpdated({
+        new = surcharge;
+        old = 0;
+      })]);
     };
 
     {

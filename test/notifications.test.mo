@@ -9,7 +9,14 @@ let user1 = Principal.fromBlob("1");
 
 // Deposits below, equal to and above the fee.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "basic";
     fee = 3;
     surcharge = 2;
@@ -44,7 +51,12 @@ do {
   assert (await* handler.notify(user1, ctx)) == ?(6, 1);
   assert state() == (6, 0, 1);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 1; depositInc = 6; ledgerFee = 3; surcharge = 2 },
+    #newDeposit {
+      creditInc = 1;
+      depositInc = 6;
+      ledgerFee = 3;
+      surcharge = 2;
+    },
   ]);
 
   done();
@@ -52,7 +64,14 @@ do {
 
 // The ledger fee changes between or during notifications.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "fee changes during notify";
     fee = 5;
   });
@@ -62,7 +81,12 @@ do {
   assert (await* handler.notify(user1, ctx)) == ?(6, 1);
   assert state() == (6, 0, 1);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 1; depositInc = 6; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 1;
+      depositInc = 6;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // increase fee while item still in queue (trigger did not run yet)
@@ -70,7 +94,11 @@ do {
   ignore await* handler.fetchFee(ctx);
   assert state() == (6, 0, 1); // recalculation after fee update
   assert journal.hasEvents([
-    #feeUpdated({ new = 6; old = 5; delta = 1 }),
+    #feeUpdated({
+      new = 6;
+      old = 5;
+      delta = 1;
+    }),
   ]);
 
   // increase deposit again
@@ -90,7 +118,11 @@ do {
   assert state() == (7, 0, 1); // state from before
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
-    #feeUpdated({ new = 10; old = 6; delta = 4 }),
+    #feeUpdated({
+      new = 10;
+      old = 6;
+      delta = 4;
+    }),
   ]);
   assert state() == (7, 0, 1); // state not changed
   assert (await f1) == ?(0, 0); // deposit <= new_fee
@@ -112,7 +144,11 @@ do {
   assert state() == (15, 0, 1); // state from before
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
-    #feeUpdated({ new = 15; old = 10; delta = 5 }),
+    #feeUpdated({
+      new = 15;
+      old = 10;
+      delta = 5;
+    }),
   ]);
   assert state() == (15, 0, 1); // state not changed
   assert (await f2) == ?(5, 5); // credit = latest - old balance
@@ -129,7 +165,11 @@ do {
   assert state() == (20, 0, 1); // state from before
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
-    #feeUpdated({ new = 10; old = 15; delta = -5 }),
+    #feeUpdated({
+      new = 10;
+      old = 15;
+      delta = -5;
+    }),
   ]);
   assert state() == (20, 0, 1); // state unchanged
   ledger.balance_.release(i); // let notify return
@@ -156,7 +196,14 @@ do {
 
 // Only the first notification of a deposit pays the fee.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "growing deposit";
     fee = 5;
   });
@@ -167,7 +214,12 @@ do {
   assert handler.userCredit(user1) == 2;
   assert state() == (7, 0, 1);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 2; depositInc = 7; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 2;
+      depositInc = 7;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // notify 2
@@ -184,8 +236,13 @@ do {
 
 // Notifications can be paused.
 do {
-  let { handler; ctx; ledger; done } = await* Util.setup({
-    Util.defaults with name = "pause"
+  let {
+    handler;
+    ctx;
+    ledger;
+    done;
+  } = await* Util.setup({
+    Util.defaults with name = "pause";
   });
   // notify with 0 balance
   ignore ledger.balance_.stage_unlocked(?0);
@@ -214,8 +271,15 @@ do {
 
 // The tracked deposit is not available while it can change.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
-    Util.defaults with name = "tracked deposit"
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
+    Util.defaults with name = "tracked deposit";
   });
   // unknown user
   assert handler.trackedDeposit(user1) == ?0;
@@ -246,7 +310,11 @@ do {
   await g;
   assert handler.trackedDeposit(user1) == ?0;
   assert journal.hasEvents([
-    #consolidated({ credited = 20; deducted = 20; fee = 0 }),
+    #consolidated({
+      credited = 20;
+      deducted = 20;
+      fee = 0;
+    }),
   ]);
 
   done();

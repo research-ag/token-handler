@@ -10,8 +10,14 @@ let user1 = Principal.fromBlob("1");
 let user2 = Principal.fromBlob("2");
 
 do {
-  let { handler; ctx; journal; ledger; done } = await* Util.setup({
-    Util.defaults with name = "credit and debit"
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    done;
+  } = await* Util.setup({
+    Util.defaults with name = "credit and debit";
   });
 
   // unknown user
@@ -19,8 +25,18 @@ do {
   assert not handler.debitUser(user2, 1, ctx);
 
   ignore ledger.transfer_from_.stage_unlocked(?#Ok 1);
-  assert (await* handler.depositFromAllowance(user1, Util.external(), 100, null, ctx)) == #ok(100, 1);
-  assert journal.hasEvents([#allowanceDrawn { amount = 100; credited = 100; surcharge = 0 }]);
+  assert (await* handler.depositFromAllowance(
+    user1,
+    Util.external(),
+    100,
+    null,
+    ctx,
+  )) == #ok(100, 1);
+  assert journal.hasEvents([#allowanceDrawn {
+    amount = 100;
+    credited = 100;
+    surcharge = 0;
+  }]);
 
   // amount > credit: no change
   assert not handler.debitUser(user1, 101, ctx);
@@ -60,7 +76,13 @@ do {
 
 // The surcharge goes to the handler pool, which is separate from the pool of creditUser.
 do {
-  let { handler; ctx; journal; ledger; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "separate pools";
     surcharge = 15;
   });
@@ -75,7 +97,11 @@ do {
       ledgerFee = 0;
       surcharge = 15;
     }),
-    #consolidated({ credited = 16; deducted = 16; fee = 0 }),
+    #consolidated({
+      credited = 16;
+      deducted = 16;
+      fee = 0;
+    }),
   ]);
   assert (handler.handlerCredit(), handler.poolCredit()) == (15, 0);
   assert not handler.creditUser(user1, 1, ctx);

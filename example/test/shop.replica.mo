@@ -8,17 +8,32 @@ import User "shop_user";
 actor Test {
   /// Returns true if `f` throws an error.
   func fails(f : () -> async* ()) : async* Bool {
-    try { await* f(); false } catch _ true;
+    try {
+      await* f();
+      false;
+    } catch _ true;
   };
 
   /// Called by `mops test`. Traps if a check fails.
   public func runTests() : async () {
     let ledger = await (with cycles = 1_000_000_000_000) Ledger.Ledger(10);
-    let shop = await (with cycles = 1_000_000_000_000) Shop.Shop(Principal.fromActor(ledger), 1_000);
+    let shop = await (with cycles = 1_000_000_000_000) Shop.Shop(
+      Principal.fromActor(ledger),
+      1_000,
+    );
     let user = await (with cycles = 1_000_000_000_000) User.User(shop, ledger);
-    let shopOwner = { owner = Principal.fromActor(Test); subaccount = null }; // it has deployed the shop
-    let wallet = { owner = Principal.fromActor(user); subaccount = null };
-    let main = { owner = Principal.fromActor(shop); subaccount = null };
+    let shopOwner = {
+      owner = Principal.fromActor(Test);
+      subaccount = null;
+    }; // it has deployed the shop
+    let wallet = {
+      owner = Principal.fromActor(user);
+      subaccount = null;
+    };
+    let main = {
+      owner = Principal.fromActor(shop);
+      subaccount = null;
+    };
     await ledger.mint(wallet, 10_000);
 
     // nobody can make a deposit before the ledger fee is known
@@ -33,20 +48,30 @@ actor Test {
     // way 2: approve and deposit
     await user.approve(depositAccount, 1_010);
     assert (await user.deposit(1_000)) == 3_000;
-    assert (await ledger.icrc1_balance_of(wallet)) == 6_970; // 10_000 - (2_010 + ledger fee) - (1_000 + ledger fee)
-    assert await* fails(func() : async* () { ignore await user.deposit(1_000) }); // the allowance is used up
+    assert (
+      await ledger.icrc1_balance_of(wallet)
+    ) == 6_970; // 10_000 - (2_010 + ledger fee) - (1_000 + ledger fee)
+    assert await* fails(
+      func() : async* () { ignore await user.deposit(1_000) }
+    ); // the allowance is used up
 
     // buy
     await user.buy();
     await user.buy();
     await user.buy();
     assert await* fails(func() : async* () { await user.buy() });
-    assert (await user.account()) == { credit = 0; purchases = 3 };
+    assert (await user.account()) == {
+      credit = 0;
+      purchases = 3;
+    };
     assert (await shop.status()).revenue == 3_000;
 
     // refund, only by the owner
     await shop.refund(Principal.fromActor(user));
-    assert (await user.account()) == { credit = 1_000; purchases = 2 };
+    assert (await user.account()) == {
+      credit = 1_000;
+      purchases = 2;
+    };
 
     // the deposit has been consolidated in the meantime, all funds are in the main account
     assert (await ledger.icrc1_balance_of(depositAccount)) == 0;
@@ -61,7 +86,8 @@ actor Test {
     assert (await shop.withdrawRevenue(shopOwner, 2_000)) == 1_990;
     assert (await ledger.icrc1_balance_of(shopOwner)) == 1_990;
 
-    // The ledger executes a transfer but returns an error: the user is not refunded, the owner settles it.
+    // The ledger executes a transfer but returns an error: the user is not refunded, the owner
+    // settles it.
     await ledger.failAfterNextTransfer();
     assert await* fails(func() : async* () { ignore await user.withdraw(400) });
     assert (await user.account()).credit == 0;
@@ -72,7 +98,10 @@ actor Test {
       creditAmount = 400;
       withdrawn = 400;
     };
-    let { withdrawals; consolidations } = (await shop.status()).unresolved;
+    let {
+      withdrawals;
+      consolidations;
+    } = (await shop.status()).unresolved;
     let (id, _) = withdrawals[0];
     assert withdrawals == [(id, withdrawal)] and consolidations == [];
     assert await shop.resolveWithdrawal(id, true);
@@ -86,13 +115,21 @@ actor Test {
     assert (await user.account()).credit == 0;
     let { allowanceDeposits } = (await shop.status()).unresolved;
     let (depositId, _) = allowanceDeposits[0];
-    assert allowanceDeposits == [(depositId, { p = Principal.fromActor(user); source = wallet; creditAmount = 500; surcharge = 0 })];
+    assert allowanceDeposits == [(depositId, {
+      p = Principal.fromActor(user);
+      source = wallet;
+      creditAmount = 500;
+      surcharge = 0;
+    })];
     assert await shop.resolveAllowanceDeposit(depositId, true);
     assert not (await shop.resolveAllowanceDeposit(depositId, true)); // only once
     assert (await user.account()).credit == 500;
     assert (await user.withdraw(500)) == 490;
 
-    let { revenue; frozen } = await shop.status();
+    let {
+      revenue;
+      frozen;
+    } = await shop.status();
     assert revenue == 0 and not frozen;
     assert (await ledger.icrc1_balance_of(main)) == 0; // all tokens are accounted for
   };

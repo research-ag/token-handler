@@ -27,10 +27,10 @@ jobs:
           mops --version
           $(mops toolchain bin moc) --version
 
-      - name: Prettier Check
+      - name: Check formatting
         run: |
-          npm install prettier prettier-plugin-motoko --no-save
-          npx prettier --plugin prettier-plugin-motoko --check '**/*.{mo,json,md}'
+          mops format --check
+          npx -y prettier@3 --check '**/*.{json,md}'
 
       - name: Check that there are no compiler warnings
         run: mops check $(git ls-files 'src/*.mo' 'test/*.mo') -- -Werror

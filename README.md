@@ -43,8 +43,8 @@ mops test
 To format the code, run:
 
 ```bash
-npm install prettier prettier-plugin-motoko --no-save
-npx prettier --plugin prettier-plugin-motoko --write '**/*.{mo,json,md}'
+mops format
+npx prettier --write '**/*.{json,md}'
 ```
 
 ## Installation
@@ -94,7 +94,6 @@ persistent actor class Service(ledger : Principal) = self {
     handler.userCredit(caller);
   };
 };
-
 ```
 
 There are two complete [examples](https://github.com/research-ag/token-handler/tree/main/example) with tests and a walkthrough for a local network:
@@ -348,9 +347,11 @@ import Migration "mo:token-handler/Migration";
 
 let handler = Migration.migrateStableDataV1(
   oldStableData, // : Migration.StableDataV1
-  { ownPrincipal; triggerOnNotifications = true },
+  {
+    ownPrincipal;
+    triggerOnNotifications = true;
+  },
 );
-
 ```
 
 The function needs the principal of the canister, which is not available inside a `with migration` expression. Keep the old variable during the first upgrade and convert it in the actor body. Drop the variable in the next upgrade. Like an upgrade within version 0.0.4, the migration unfreezes a frozen handler.
@@ -363,7 +364,6 @@ Canisters that store the `TokenHandler` record of a commit from `04fedae` to `86
 
 ```motoko
 import Principal "mo:core/Principal";
-
 import TokenHandler "mo:token-handler";
 import Migration "mo:token-handler/Migration";
 
@@ -380,7 +380,6 @@ persistent actor class Service() = self {
     triggerOnNotifications = true;
   });
 };
-
 ```
 
 Locked users and withdrawals are taken over in the same way as from version 0.0.4. A frozen handler stays frozen. The migration works only once. Remove the expression right after the upgrade, otherwise the next upgrade is refused. The data stays unchanged in that case.

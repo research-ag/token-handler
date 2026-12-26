@@ -5,6 +5,7 @@ import Principal "mo:core/Principal";
 import Text "mo:core/Text";
 import VarArray "mo:core/VarArray";
 import ICRC84 "mo:icrc-84";
+
 import ICRC1 "../../src/internal/icrc1-api";
 
 /// A ledger for tests of many calls in random order.
@@ -35,7 +36,10 @@ module {
     let zero = VarArray.repeat<Nat8>(0, 32).toBlob();
     /// Key of an account in `bal`. A missing subaccount equals 32 zero bytes.
     func k(a : ICRC1.Account) : Blob {
-      let s = switch (a.subaccount) { case (?s) s; case null zero };
+      let s = switch (a.subaccount) {
+        case (?s) s;
+        case null zero;
+      };
       (debug_show (a.owner, s)).encodeUtf8();
     };
     /// Balance of an account.
@@ -53,9 +57,17 @@ module {
       subaccount = ?ICRC84.toSubaccount(p);
     };
     /// Main account of the service.
-    public func main() : ICRC1.Account = { owner = own; subaccount = null };
+    public func main() : ICRC1.Account = {
+      owner = own;
+      subaccount = null;
+    };
     /// Executes a transfer. `from` pays `n` plus the fee. A fee `f` that is not null must be right.
-    func move(from : ICRC1.Account, to : ICRC1.Account, n : Nat, f : ?Nat) : {
+    func move(
+      from : ICRC1.Account,
+      to : ICRC1.Account,
+      n : Nat,
+      f : ?Nat,
+    ) : {
       #Ok : Nat;
       #Err : {
         #BadFee : { expected_fee : Nat };
@@ -71,8 +83,14 @@ module {
       fees.add(k(from), feeNow);
       #Ok 7;
     };
-    /// The same as `move`. Returns null if the answer is lost, then `executeLost` decides whether it was executed.
-    func moveOrLose(from : ICRC1.Account, to : ICRC1.Account, n : Nat, f : ?Nat) : ?{
+    /// The same as `move`. Returns null if the answer is lost, then `executeLost` decides whether
+    /// it was executed.
+    func moveOrLose(
+      from : ICRC1.Account,
+      to : ICRC1.Account,
+      n : Nat,
+      f : ?Nat,
+    ) : ?{
       #Ok : Nat;
       #Err : {
         #BadFee : { expected_fee : Nat };
@@ -81,7 +99,12 @@ module {
     } {
       let isLost = loseAnswer();
       if (isLost and not executeLost) return null;
-      let res = move(from, to, n, f);
+      let res = move(
+        from,
+        to,
+        n,
+        f,
+      );
       switch res {
         case (#Ok _) if (isLost) {
           lost.add(k(to), receivedLost(to) + n);
@@ -104,13 +127,29 @@ module {
     public shared func balance_of(a : ICRC1.Account) : async Nat { get(a) };
     /// Ledger function, see ICRC-1.
     public shared func transfer(a : ICRC1.TransferArgs) : async ICRC1.TransferResult {
-      let ?res = moveOrLose({ owner = own; subaccount = a.from_subaccount }, a.to, a.amount, a.fee) else throw Error.reject("answer lost");
+      let ?res = moveOrLose(
+        {
+          owner = own;
+          subaccount = a.from_subaccount;
+        },
+        a.to,
+        a.amount,
+        a.fee,
+      ) else throw Error.reject("answer lost");
       res;
     };
     /// Ledger function, see ICRC-2.
     public shared func transfer_from(a : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
-      if (not openAllowance and k(a.from) != k({ owner = own; subaccount = a.spender_subaccount })) return #Err(#InsufficientAllowance { allowance = 0 });
-      let ?res = moveOrLose(a.from, a.to, a.amount, a.fee) else throw Error.reject("answer lost");
+      if (not openAllowance and k(a.from) != k({
+        owner = own;
+        subaccount = a.spender_subaccount;
+      })) return #Err(#InsufficientAllowance { allowance = 0 });
+      let ?res = moveOrLose(
+        a.from,
+        a.to,
+        a.amount,
+        a.fee,
+      ) else throw Error.reject("answer lost");
       res;
     };
   };

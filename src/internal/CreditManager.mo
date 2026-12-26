@@ -1,6 +1,9 @@
 import Principal "mo:core/Principal";
 
-import { Data; Entry } "Data";
+import {
+  Data;
+  Entry;
+} "Data";
 import Types "types";
 
 /// Credit of the pool, and changes of credit without a ledger call.
@@ -54,9 +57,14 @@ module {
     true;
   };
 
-  /// Takes credit of a user, or of the pool if `p` is null, for a withdrawal. Returns false if it is too small.
-  /// The caller must book it in `lockedFunds`.
-  public func take(self : CreditManager, data : Data.Data<Principal>, p : ?Principal, amount : Nat) : Bool {
+  /// Takes credit of a user, or of the pool if `p` is null, for a withdrawal. Returns false if it
+  /// is too small. The caller must book it in `lockedFunds`.
+  public func take(
+    self : CreditManager,
+    data : Data.Data<Principal>,
+    p : ?Principal,
+    amount : Nat,
+  ) : Bool {
     let ?user = p else {
       if (amount > self.pool) return false;
       self.pool -= amount;
@@ -66,7 +74,12 @@ module {
   };
 
   /// Returns the credit after a withdrawal that was not executed. Must not trap.
-  public func giveBack(self : CreditManager, data : Data.Data<Principal>, p : ?Principal, amount : Nat) = switch p {
+  public func giveBack(
+    self : CreditManager,
+    data : Data.Data<Principal>,
+    p : ?Principal,
+    amount : Nat,
+  ) = switch p {
     case (?user) ignore data.entry(user).changeCredit(amount);
     case null self.pool += amount;
   };

@@ -5,9 +5,9 @@ import Set "mo:core/Set";
 import { Data } "Data";
 import ICRC1 "icrc1-api";
 
-/// Types that several modules share. The managers define the functions for the types with their names.
+/// Types that several modules share. The managers define the functions for the types with their
+/// names.
 module {
-
   /// The complete state of a handler for one ledger. It is stable.
   public type TokenHandler = {
     /// The canister that owns the main account and the deposit accounts.
@@ -73,7 +73,8 @@ module {
     source : ICRC1.Account;
     /// The credit for the user.
     creditAmount : Nat;
-    /// The surcharge that applied when the deposit was made. `creditAmount + surcharge` arrives in the main account.
+    /// The surcharge that applied when the deposit was made. `creditAmount + surcharge` arrives in
+    /// the main account.
     surcharge : Nat;
   };
 
@@ -141,9 +142,16 @@ module {
   /// Events of fee changes.
   public type FeeManagerLogEvent = {
     /// `delta` is the change of the fees that are reserved for the queued deposits.
-    #feeUpdated : { old : Nat; new : Nat; delta : Int };
+    #feeUpdated : {
+      old : Nat;
+      new : Nat;
+      delta : Int;
+    };
     /// The service has changed the surcharge.
-    #surchargeUpdated : { old : Nat; new : Nat };
+    #surchargeUpdated : {
+      old : Nat;
+      new : Nat;
+    };
   };
 
   /// State of the withdrawals.
@@ -183,7 +191,8 @@ module {
       /// The part that the service keeps.
       surcharge : Nat;
     };
-    /// Credit was locked for a withdrawal (positive), or returned because nothing was transferred (negative).
+    /// Credit was locked for a withdrawal (positive), or returned because nothing was transferred
+    /// (negative).
     #locked : Int;
   };
 
@@ -205,7 +214,12 @@ module {
   public func noUser() : Principal = Principal.fromBlob("");
 
   /// All events that are passed to the log function of the context.
-  public type LogEvent = DepositManagerLogEvent or AllowanceManagerLogEvent or WithdrawalManagerLogEvent or CreditManagerLogEvent or FeeManagerLogEvent or {
+  public type LogEvent = DepositManagerLogEvent
+  or AllowanceManagerLogEvent
+  or WithdrawalManagerLogEvent
+  or CreditManagerLogEvent
+  or FeeManagerLogEvent
+  or {
     /// The handler was frozen, or the outcome of a transfer is unknown.
     #error : Text;
   };

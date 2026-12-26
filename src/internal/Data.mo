@@ -8,7 +8,8 @@ import Order "mo:core/Order";
 module {
   /// The content of one key. `tree` and `depositsTree` share the same value.
   type Value = {
-    /// True while a notification or consolidation is underway, or while the outcome of a consolidation is unknown.
+    /// True while a notification or consolidation is underway, or while the outcome of a
+    /// consolidation is unknown.
     var lock : Bool;
     /// The credit, i.e. what the service owes to the user.
     var credit : Nat;
@@ -17,7 +18,9 @@ module {
   };
 
   /// Order of `depositsTree`: by amount, keys with the same amount by key.
-  func depositsCompare<K>(compare : (K, K) -> Order.Order) : ((Nat, K), (Nat, K)) -> Order.Order = func((d1, k1), (d2, k2)) {
+  func depositsCompare<K>(
+    compare : (K, K) -> Order.Order
+  ) : ((Nat, K), (Nat, K)) -> Order.Order = func((d1, k1), (d2, k2)) {
     let c = Nat.compare(d1, d2);
     if (c != #equal) return c;
     compare(k1, k2);
@@ -25,9 +28,10 @@ module {
 
   /// Access to the lock, credit and deposit of one key.
   ///
-  /// Do not keep an `Entry` across an `await` unless it is locked. A key without content is removed from the
-  /// registry. An `Entry` from before the removal then points to a value that is not in the registry any more, and
-  /// changes to its credit are missing there although the sums change. A lock is content, hence a locked entry stays valid.
+  /// Do not keep an `Entry` across an `await` unless it is locked. A key without content is removed
+  /// from the registry. An `Entry` from before the removal then points to a value that is not in
+  /// the registry any more, and changes to its credit are missing there although the sums change. A
+  /// lock is content, hence a locked entry stays valid.
   public module Entry {
     /// Handle for one key. It is only valid for a short time, see the module `Entry`.
     public type Entry<K> = {
@@ -41,10 +45,11 @@ module {
       state : Data.Data<K>;
     };
 
-    /// Adds the entry to the registry when it gets its first content, and removes it when it has none left.
-    /// Must be called after each change of an entry.
+    /// Adds the entry to the registry when it gets its first content, and removes it when it has
+    /// none left. Must be called after each change of an entry.
     func cleanOrAdd<K>(self : Entry<K>, compare : (K, K) -> Order.Order) {
-      // `inside` tells whether the registry contains `value`. An entry for an unknown key starts outside.
+      // `inside` tells whether the registry contains `value`. An entry for an unknown key starts
+      // outside.
       let empty = self.value.lock == false and self.value.credit == 0 and self.value.deposit == 0;
       if (self.inside and empty) {
         self.state.size_ -= 1;
@@ -60,7 +65,8 @@ module {
     /// Returns the key of the entry.
     public func key<K>(self : Entry<K>) : K = self.key_;
 
-    /// Returns true if the entry is locked, i.e. a notification or consolidation is underway for the key.
+    /// Returns true if the entry is locked, i.e. a notification or consolidation is underway for
+    /// the key.
     public func locked<K>(self : Entry<K>) : Bool = self.value.lock;
 
     /// Returns false if the entry is already locked.
@@ -85,7 +91,11 @@ module {
     public func credit<K>(self : Entry<K>) : Nat = self.value.credit;
 
     /// Returns false and changes nothing if the credit would become negative.
-    public func changeCredit<K>(self : Entry<K>, compare : (implicit : (K, K) -> Order.Order), add : Int) : Bool {
+    public func changeCredit<K>(
+      self : Entry<K>,
+      compare : (implicit : (K, K) -> Order.Order),
+      add : Int,
+    ) : Bool {
       let sum = self.value.credit + add;
       if (sum < 0) return false;
       self.value.credit := Int.abs(sum); // `sum` is not negative, `abs` only converts it to `Nat`
@@ -94,12 +104,18 @@ module {
       true;
     };
 
-    /// Returns the tracked deposit: the last known balance of the deposit account that is not consolidated yet.
+    /// Returns the tracked deposit: the last known balance of the deposit account that is not
+    /// consolidated yet.
     public func deposit<K>(self : Entry<K>) : Nat = self.value.deposit;
 
     /// Sets the tracked deposit. Keeps the sums and the sorted tree in line with it.
-    public func setDeposit<K>(self : Entry<K>, compare : (implicit : (K, K) -> Order.Order), deposit : Nat) {
-      // The amount is part of the key in `depositsTree`, hence the old node must be removed before the value changes.
+    public func setDeposit<K>(
+      self : Entry<K>,
+      compare : (implicit : (K, K) -> Order.Order),
+      deposit : Nat,
+    ) {
+      // The amount is part of the key in `depositsTree`, hence the old node must be removed before
+      // the value changes.
       if (self.value.deposit != 0) {
         self.state.depositsTree.remove(depositsCompare(compare), (self.value.deposit, self.key_));
         self.state.deposits_count -= 1;
@@ -111,7 +127,11 @@ module {
       self.state.deposit_sum += self.value.deposit;
       if (self.value.deposit != 0) {
         self.state.deposits_count += 1;
-        self.state.depositsTree.add(depositsCompare(compare), (self.value.deposit, self.key_), self.value);
+        self.state.depositsTree.add(
+          depositsCompare(compare),
+          (self.value.deposit, self.key_),
+          self.value,
+        );
       };
 
       self.state.unusable_deposit.correct := false;
@@ -123,7 +143,8 @@ module {
   /// Registry of all keys with a credit, a deposit or a lock.
   /// `depositsTree` contains the keys with a deposit, sorted by amount.
   public module Data {
-    /// The stable state of a registry. Change it only with the functions of `Entry` and `Data`, they keep the sums correct.
+    /// The stable state of a registry. Change it only with the functions of `Entry` and `Data`,
+    /// they keep the sums correct.
     public type Data<K> = {
       /// The content of each key.
       var tree : Map.Map<K, Value>;
@@ -178,24 +199,46 @@ module {
     };
 
     /// Returns the entry for `key` when it is present in the registry, `null` otherwise.
-    public func get<K>(self : Data<K>, compare : (implicit : (K, K) -> Order.Order), key : K) : ?Entry.Entry<K> {
+    public func get<K>(
+      self : Data<K>,
+      compare : (implicit : (K, K) -> Order.Order),
+      key : K,
+    ) : ?Entry.Entry<K> {
       let value = self.tree.get(compare, key);
       switch (value) {
-        case (?v) ?{ var inside = true; key_ = key; value = v; state = self };
+        case (?v) ?{
+          var inside = true;
+          key_ = key;
+          value = v;
+          state = self;
+        };
         case null null;
       };
     };
 
     /// Returns the entry for `key`. If it is not present then the entry is detached,
     /// it is added to the registry once it is locked or has a credit or deposit.
-    public func entry<K>(self : Data<K>, compare : (implicit : (K, K) -> Order.Order), key : K) : Entry.Entry<K> {
+    public func entry<K>(
+      self : Data<K>,
+      compare : (implicit : (K, K) -> Order.Order),
+      key : K,
+    ) : Entry.Entry<K> {
       let value = self.tree.get(compare, key);
       switch (value) {
-        case (?v) ({ var inside = true; key_ = key; value = v; state = self });
+        case (?v) ({
+          var inside = true;
+          key_ = key;
+          value = v;
+          state = self;
+        });
         case null ({
           var inside = false;
           key_ = key;
-          value = { var lock = false; var credit = 0; var deposit = 0 };
+          value = {
+            var lock = false;
+            var credit = 0;
+            var deposit = 0;
+          };
           state = self;
         });
       };
@@ -222,8 +265,9 @@ module {
       deposit;
     };
 
-    /// Returns true if no deposit is above `threshold`. Then all deposits are unusable and their sum is known.
-    /// Otherwise the sum is marked as outdated. Calculating it would need a pass over the small deposits.
+    /// Returns true if no deposit is above `threshold`. Then all deposits are unusable and their
+    /// sum is known. Otherwise the sum is marked as outdated. Calculating it would need a pass over
+    /// the small deposits.
     func updateUnusableDeposit<K>(self : Data<K>, threshold : Nat) : Bool {
       let correct = maxDeposit(self) <= threshold;
       if (correct) self.unusable_deposit.sum := self.deposit_sum;
@@ -232,7 +276,11 @@ module {
     };
 
     /// Returns the largest unlocked deposit above `threshold` whose key is not skipped.
-    public func getMaxEligibleDepositExcept<K>(self : Data<K>, threshold : Nat, skip : K -> Bool) : ?Entry.Entry<K> {
+    public func getMaxEligibleDepositExcept<K>(
+      self : Data<K>,
+      threshold : Nat,
+      skip : K -> Bool,
+    ) : ?Entry.Entry<K> {
       if (updateUnusableDeposit(self, threshold)) return null;
       // From the largest deposit down. Stops at the first one that is too small.
       for (((deposit, key), value) in self.depositsTree.reverseEntries()) {
@@ -248,7 +296,10 @@ module {
     };
 
     /// Must be called when the ledger fee changes, because it decides which deposits are usable.
-    public func thresholdChanged<K>(self : Data<K>, newThreshold : Nat) = ignore updateUnusableDeposit(self, newThreshold);
+    public func thresholdChanged<K>(
+      self : Data<K>,
+      newThreshold : Nat,
+    ) = ignore updateUnusableDeposit(self, newThreshold);
 
     /// Returns the sum of the deposits that are large enough to consolidate.
     /// `correct` is false if the value can be outdated.

@@ -4,13 +4,15 @@ import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import R "mo:core/Result";
 
-import ICRC1 "icrc1-api";
-import ICRC1Agent "icrc1-agent";
-import ICRC84Helper "icrc84-helper";
-
-import { Data; Entry } "Data";
+import {
+  Data;
+  Entry;
+} "Data";
 import FeeManager "FeeManager";
 import Transfer "Transfer";
+import ICRC1Agent "icrc1-agent";
+import ICRC1 "icrc1-api";
+import ICRC84Helper "icrc84-helper";
 import Types "types";
 
 /// Deposits that the service draws from an allowance (ICRC-2).
@@ -22,7 +24,10 @@ module {
   };
 
   /// Response of `depositFromAllowance`.
-  public type DepositFromAllowanceResponse = R.Result<(credited : Nat, txid : Nat), DepositFromAllowanceError>;
+  public type DepositFromAllowanceResponse = R.Result<(
+    credited : Nat,
+    txid : Nat,
+  ), DepositFromAllowanceError>;
 
   /// Events of this module.
   public type LogEvent = Types.AllowanceManagerLogEvent;
@@ -45,13 +50,14 @@ module {
     };
   };
 
-  /// Transfers the specified amount from the user's allowance to the service, crediting the user accordingly.
-  /// Before the call, the owner of `source` must approve an allowance. The spender is not the main account of the
-  /// service, it is the account with the principal of the service and the subaccount `toSubaccount(p)`.
-  /// `creditAmount` is the credit that `p` receives. `source` pays this amount plus the fee.
+  /// Transfers the specified amount from the user's allowance to the service, crediting the user
+  /// accordingly. Before the call, the owner of `source` must approve an allowance. The spender is
+  /// not the main account of the service, it is the account with the principal of the service and
+  /// the subaccount `toSubaccount(p)`. `creditAmount` is the credit that `p` receives. `source`
+  /// pays this amount plus the fee.
   ///
-  /// #err means that nothing was drawn.
-  /// Throws if the outcome is unknown. In that case nothing is credited, the deposit is added to `unresolved` and an
+  /// #err means that nothing was drawn. Throws if the outcome is unknown. In that case nothing is
+  /// credited, the deposit is added to `unresolved` and an
   /// #error event is logged. See `resolve`.
   public func depositFromAllowance(
     self : AllowanceManager,
@@ -65,8 +71,14 @@ module {
     ctx : Types.TokenHandlerContext,
   ) : async* DepositFromAllowanceResponse {
     // The source must be an external account, never an account of the service.
-    if (source.owner == ctx.ownPrincipal) return #err(#GenericError { error_code = 0; message = "source account is owned by the service" });
-    if (not ICRC84Helper.isValidAccount(source)) return #err(#GenericError { error_code = 0; message = "invalid subaccount" });
+    if (source.owner == ctx.ownPrincipal) return #err(#GenericError {
+      error_code = 0;
+      message = "source account is owned by the service";
+    });
+    if (not ICRC84Helper.isValidAccount(source)) return #err(#GenericError {
+      error_code = 0;
+      message = "invalid subaccount";
+    });
 
     let surcharge_ = feeManager.surcharge;
     let fee = feeManager.fee(icrc84);
@@ -88,10 +100,17 @@ module {
       surcharge = surcharge_;
     };
 
-    // Nothing is booked before the call: if the outcome is unknown then the books do not contain the transfer.
+    // Nothing is booked before the call: if the outcome is unknown then the books do not contain
+    // the transfer.
     await* Transfer.run<ICRC1.TransferFromError, DepositFromAllowanceResponse>(
       func() : async* ICRC1Agent.TransferFromResult {
-        await* ICRC84Helper.draw(p, source, creditAmount + fee, ledgerFee, ctx);
+        await* ICRC84Helper.draw(
+          p,
+          source,
+          creditAmount + fee,
+          ledgerFee,
+          ctx,
+        );
       },
       func(outcome) = if (outcome == #executed) settle(self, data, deposit),
       func() = self.unresolved.add(id, deposit),
@@ -117,7 +136,10 @@ module {
           // the ledger reports its own fee, translate it to the allowance fee
           case (#refused(#BadFee { expected_fee })) {
             if (await* icrc84.refreshFee(ledgerFee, ctx)) {
-              return #err(#GenericError { error_code = 0; message = "the ledger requires fee " # debug_show expected_fee # " for this source" });
+              return #err(#GenericError {
+                error_code = 0;
+                message = "the ledger requires fee " # debug_show expected_fee # " for this source";
+              });
             };
             #err(#BadFee { expected_fee = feeManager.fee(icrc84) });
           };
@@ -136,13 +158,21 @@ module {
   };
 
   /// Logs an executed deposit.
-  func logDrawn({ p; creditAmount; surcharge } : Types.AllowanceDeposit, ctx : Types.TokenHandlerContext) {
-    ctx.log(p, #allowanceDrawn { amount = creditAmount + surcharge; credited = creditAmount; surcharge });
+  func logDrawn({
+    p;
+    creditAmount;
+    surcharge;
+  } : Types.AllowanceDeposit, ctx : Types.TokenHandlerContext) {
+    ctx.log(p, #allowanceDrawn {
+      amount = creditAmount + surcharge;
+      credited = creditAmount;
+      surcharge;
+    });
   };
 
-  /// Settles a deposit whose outcome was unknown, after an operator looked it up on the ledger.
-  /// If it was executed then the user gets the credit, otherwise it is only forgotten.
-  /// Returns false if `id` is not in `unresolved`, i.e. if the deposit is still in flight or was already settled.
+  /// Settles a deposit whose outcome was unknown, after an operator looked it up on the ledger. If
+  /// it was executed then the user gets the credit, otherwise it is only forgotten. Returns false
+  /// if `id` is not in `unresolved`, i.e. if the deposit is still in flight or was already settled.
   public func resolve(
     self : AllowanceManager,
     data : Data.Data<Principal>,
@@ -158,7 +188,8 @@ module {
     true;
   };
 
-  /// Returns the total amount that was drawn from allowances (credited amounts plus surcharges, without ledger fees).
+  /// Returns the total amount that was drawn from allowances (credited amounts plus surcharges,
+  /// without ledger fees).
   public func state(self : AllowanceManager) : State = {
     totalCredited = self.totalCredited;
   };

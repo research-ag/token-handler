@@ -3,8 +3,8 @@
 import Principal "mo:core/Principal";
 
 import TokenHandler "../src";
-import Sim "util/sim_ledger";
 import Util "util/common";
+import Sim "util/sim_ledger";
 
 /// A user.
 let user1 = Principal.fromBlob("1");
@@ -13,14 +13,27 @@ let user2 = Principal.fromBlob("2");
 /// External account.
 let external = Util.external();
 
-// A deposit can only decrease by a consolidation. If it is found lower otherwise then the handler freezes.
+// A deposit can only decrease by a consolidation. If it is found lower otherwise then the handler
+// freezes.
 for (balance in [10, 0].values()) {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
-    Util.defaults with name = "decreased deposit"
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
+    Util.defaults with name = "decreased deposit";
   });
   ignore ledger.balance_.stage_unlocked(?20);
   assert (await* handler.notify(user1, ctx)) == ?(20, 20);
-  assert journal.hasEvents([#newDeposit { creditInc = 20; depositInc = 20; ledgerFee = 0; surcharge = 0 }]);
+  assert journal.hasEvents([#newDeposit {
+    creditInc = 20;
+    depositInc = 20;
+    ledgerFee = 0;
+    surcharge = 0;
+  }]);
 
   ignore ledger.balance_.stage_unlocked(?balance);
   assert (await* handler.notify(user1, ctx)) == null;
@@ -41,14 +54,23 @@ for (balance in [10, 0].values()) {
   assert not handler.isFrozen();
   ignore ledger.transfer_.stage_unlocked(?#Ok 1);
   await* handler.trigger(1, ctx);
-  assert journal.hasEvents([#consolidated({ credited = 20; deducted = 20; fee = 0 })]);
+  assert journal.hasEvents([#consolidated({
+    credited = 20;
+    deducted = 20;
+    fee = 0;
+  })]);
   done();
 };
 
-// If the books do not match then the handler freezes before it makes a transfer, and cannot be unfrozen.
+// If the books do not match then the handler freezes before it makes a transfer, and cannot be
+// unfrozen.
 do {
   let ledger = Sim.Sim(Util.own(), 1);
-  let { handler; ctx; journal } = Util.createHandler(ledger, false);
+  let {
+    handler;
+    ctx;
+    journal;
+  } = Util.createHandler(ledger, false);
   ignore await* handler.fetchFee(ctx);
   ledger.mint(ledger.dep(user1), 1000);
   assert (await* handler.notify(user1, ctx)) == ?(1000, 999);
@@ -69,9 +91,16 @@ do {
   assert journal.matchesBooks();
 };
 
-// The ledger fee rises and nearly all credit is withdrawn: assets are negative, which is not an error.
+// The ledger fee rises and nearly all credit is withdrawn: assets are negative, which is not an
+// error.
 do {
-  let { handler; ctx; journal; ledger; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "negative assets";
     fee = 1;
   });
@@ -83,7 +112,13 @@ do {
   ignore ledger.transfer_.stage_unlocked(?#Ok 1);
   await* handler.trigger(1, ctx);
   ignore ledger.transfer_.stage_unlocked(?#Err(#InsufficientFunds { balance = 10 }));
-  assert (await* handler.withdrawFromCredit(user1, external, 19, null, ctx)) == #err(#InsufficientFunds { balance = 10 });
+  assert (await* handler.withdrawFromCredit(
+    user1,
+    external,
+    19,
+    null,
+    ctx,
+  )) == #err(#InsufficientFunds { balance = 10 });
   assert handler.userCredit(user1) == 19;
   assert journal.matchesBooks();
   done();

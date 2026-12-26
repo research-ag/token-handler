@@ -16,6 +16,7 @@ async-test = "0.1.0"
 [toolchain]
 moc = "2.3.1"
 pocket-ic = "16.1.0"
+mo-fmt = "0.5.0"
 
 [requirements]
 moc = "2.2.0"

@@ -7,15 +7,14 @@ import { type Result } "mo:core/Types";
 import CreditManager "CreditManager";
 import { Data } "Data";
 import FeeManager "FeeManager";
-import ICRC1 "icrc1-api";
-import ICRC1Agent "icrc1-agent";
-import ICRC84Helper "icrc84-helper";
 import Transfer "Transfer";
+import ICRC1Agent "icrc1-agent";
+import ICRC1 "icrc1-api";
+import ICRC84Helper "icrc84-helper";
 import Types "types";
 
 /// Withdrawals from the credit of users and from the pool.
 module {
-
   /// Totals returned by `state`.
   public type State = {
     /// Sum of all amounts that left the main account, including ledger fees.
@@ -35,7 +34,10 @@ module {
   };
 
   /// Response of `withdraw`. `withdrawnAmount` is the amount that the recipient got.
-  public type WithdrawResponse = Result<(transactionIndex : Nat, withdrawnAmount : Nat), WithdrawError>;
+  public type WithdrawResponse = Result<(
+    transactionIndex : Nat,
+    withdrawnAmount : Nat,
+  ), WithdrawError>;
 
   /// The state of this module.
   public type WithdrawalManager = Types.WithdrawalManager;
@@ -53,8 +55,8 @@ module {
     };
   };
 
-  /// Returns the total that left the main account (including ledger fees), and the amount reserved for withdrawals that are
-  /// underway or have an unknown outcome.
+  /// Returns the total that left the main account (including ledger fees), and the amount reserved
+  /// for withdrawals that are underway or have an unknown outcome.
   public func state(self : WithdrawalManager) : State = {
     totalWithdrawn = self.totalWithdrawn;
     lockedFunds = self.lockedFunds;
@@ -66,10 +68,10 @@ module {
   /// creditAmount = the amount of credit that is deducted. `to` receives this amount minus the fee.
   /// userExpectedFee = if not null then the withdrawal is only made if the fee has this value
   ///
-  /// #err means that nothing was transferred and the credit was returned.
-  /// Throws if the outcome of the transfer is unknown. In that case the credit is NOT returned, `creditAmount` stays
-  /// in `lockedFunds`, the withdrawal is added to `unresolved` and an #error event is logged. The caller must not refund
-  /// the user. See `resolve`.
+  /// #err means that nothing was transferred and the credit was returned. Throws if the outcome of
+  /// the transfer is unknown. In that case the credit is NOT returned, `creditAmount` stays in
+  /// `lockedFunds`, the withdrawal is added to `unresolved` and an #error event is logged. The
+  /// caller must not refund the user. See `resolve`.
   public func withdraw(
     self : WithdrawalManager,
     icrc84 : ICRC84Helper.Ledger,
@@ -82,7 +84,8 @@ module {
     userExpectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
   ) : async* WithdrawResponse {
-    // a withdrawal from the pool pays no surcharge. Read before the call, the fees can change during it.
+    // a withdrawal from the pool pays no surcharge. Read before the call, the fees can change
+    // during it.
     let surcharge = if (p == null) 0 else feeManager.surcharge;
     let ledgerFee = icrc84.fee();
     let fee = ledgerFee + surcharge;
@@ -91,9 +94,13 @@ module {
       case (?f) if (f != fee) return #err(#BadFee { expected_fee = fee });
     };
     if (creditAmount <= fee) return #err(#TooLowQuantity);
-    if (not ICRC84Helper.isValidAccount(to)) return #err(#GenericError { error_code = 0; message = "invalid subaccount" });
+    if (not ICRC84Helper.isValidAccount(to)) return #err(#GenericError {
+      error_code = 0;
+      message = "invalid subaccount";
+    });
 
-    // Take the credit before the call: a second withdrawal during the call must not be able to use it again.
+    // Take the credit before the call: a second withdrawal during the call must not be able to use
+    // it again.
     if (not creditManager.take(data, p, creditAmount)) return #err(#InsufficientCredit);
     self.lockedFunds += creditAmount;
     ctx.log(logPrincipal(p), #locked(creditAmount));
@@ -101,17 +108,33 @@ module {
 
     let id = self.nextId;
     self.nextId += 1;
-    // creditAmount = surcharge + ledger fee + received amount, withdrawn = ledger fee + received amount
+    // creditAmount = surcharge + ledger fee + received amount, withdrawn = ledger fee + received
+    // amount
     let withdrawn = creditAmount - surcharge : Nat;
-    let withdrawal : Types.Withdrawal = { p; to; creditAmount; withdrawn };
+    let withdrawal : Types.Withdrawal = {
+      p;
+      to;
+      creditAmount;
+      withdrawn;
+    };
 
     await* Transfer.run<ICRC1.TransferError, WithdrawResponse>(
       func() : async* ICRC1Agent.TransferResult {
-        await* ICRC84Helper.send(to, withdrawn, ledgerFee, ctx);
+        await* ICRC84Helper.send(
+          to,
+          withdrawn,
+          ledgerFee,
+          ctx,
+        );
       },
       func(outcome) = switch outcome {
         case (#executed) settle(self, data, withdrawal);
-        case (#failed) refund(self, data, creditManager, withdrawal);
+        case (#failed) refund(
+          self,
+          data,
+          creditManager,
+          withdrawal,
+        );
       },
       func() = self.unresolved.add(id, withdrawal),
       func(outcome) : async* WithdrawResponse {
@@ -139,11 +162,21 @@ module {
           case (#refused(#BadFee { expected_fee })) {
             log(withdrawal, false, ctx);
             if (await* icrc84.refreshFee(ledgerFee, ctx)) {
-              return #err(#GenericError { error_code = 0; message = "the ledger requires fee " # debug_show expected_fee # " for this destination" });
+              return #err(#GenericError {
+                error_code = 0;
+                message = "the ledger requires fee "
+                # debug_show expected_fee
+                # " for this destination";
+              });
             };
-            #err(#BadFee { expected_fee = icrc84.fee() + (if (p == null) 0 else feeManager.surcharge) });
+            #err(
+              #BadFee { expected_fee = icrc84.fee() + (if (p == null) 0 else feeManager.surcharge) }
+            );
           };
-          case (#refused error) { log(withdrawal, false, ctx); #err(error) };
+          case (#refused error) {
+            log(withdrawal, false, ctx);
+            #err(error);
+          };
         };
       },
     );
@@ -156,8 +189,18 @@ module {
   };
 
   /// Logs the end of a withdrawal.
-  func log({ p; to; creditAmount; withdrawn } : Types.Withdrawal, executed : Bool, ctx : Types.TokenHandlerContext) {
-    ctx.log(logPrincipal(p), if executed #withdraw { to; amount = creditAmount; withdrawn; surcharge = creditAmount - withdrawn : Nat } else #locked(-creditAmount));
+  func log({
+    p;
+    to;
+    creditAmount;
+    withdrawn;
+  } : Types.Withdrawal, executed : Bool, ctx : Types.TokenHandlerContext) {
+    ctx.log(logPrincipal(p), if executed #withdraw {
+      to;
+      amount = creditAmount;
+      withdrawn;
+      surcharge = creditAmount - withdrawn : Nat;
+    } else #locked(-creditAmount));
   };
 
   /// Bookkeeping for an executed withdrawal. Must not trap.
@@ -168,13 +211,19 @@ module {
   };
 
   /// Undoes the reservation for a withdrawal that was not executed. Must not trap.
-  func refund(self : WithdrawalManager, data : Data.Data<Principal>, creditManager : CreditManager.CreditManager, w : Types.Withdrawal) {
+  func refund(
+    self : WithdrawalManager,
+    data : Data.Data<Principal>,
+    creditManager : CreditManager.CreditManager,
+    w : Types.Withdrawal,
+  ) {
     self.lockedFunds -= w.creditAmount;
     creditManager.giveBack(data, w.p, w.creditAmount);
   };
 
   /// Settles a withdrawal whose outcome was unknown, after an operator looked it up on the ledger.
-  /// Returns false if `id` is not in `unresolved`, i.e. if the withdrawal is still in flight or was already settled.
+  /// Returns false if `id` is not in `unresolved`, i.e. if the withdrawal is still in flight or was
+  /// already settled.
   public func resolve(
     self : WithdrawalManager,
     data : Data.Data<Principal>,
@@ -184,7 +233,12 @@ module {
     ctx : Types.TokenHandlerContext,
   ) : Bool {
     let ?w = self.unresolved.take(id) else return false;
-    if executed settle(self, data, w) else refund(self, data, creditManager, w);
+    if executed settle(self, data, w) else refund(
+      self,
+      data,
+      creditManager,
+      w,
+    );
     log(w, executed, ctx);
     true;
   };

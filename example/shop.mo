@@ -10,15 +10,17 @@ import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 import Time "mo:core/Time";
 import Timer "mo:core/Timer";
-
 import TokenHandler "mo:token-handler";
 import TokenHandlerContext "mo:token-handler/TokenHandlerContext";
 
-/// `ledger` is the token that the shop accepts, `price` the price of one product in its smallest unit.
-/// The principal that deploys the canister becomes the owner.
+/// `ledger` is the token that the shop accepts, `price` the price of one product in its smallest
+/// unit. The principal that deploys the canister becomes the owner.
 shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat) = self {
   /// An account on the ledger. A missing subaccount is the same as 32 zero bytes.
-  type Account = { owner : Principal; subaccount : ?Blob };
+  type Account = {
+    owner : Principal;
+    subaccount : ?Blob;
+  };
 
   /// May withdraw the payments and settle transfers with an unknown outcome.
   let owner = deployer;
@@ -36,7 +38,8 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     triggerOnNotifications = true;
   });
 
-  /// Connects the handler with the ledger. It contains functions, so it is created again after each upgrade.
+  /// Connects the handler with the ledger. It contains functions, so it is created again after each
+  /// upgrade.
   transient let ctx = TokenHandlerContext.new(
     handler,
     TokenHandler.buildLedgerApi(ledger),
@@ -53,12 +56,18 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
   /// Reads the ledger fee. Nobody can make a deposit before this has worked.
   public shared func init() : async () {
     if (initialized) return;
-    if ((await* handler.fetchFee(ctx)) == null) throw Error.reject("The ledger did not return its fee, try again");
+    if ((await* handler.fetchFee(ctx)) == null) throw Error.reject(
+      "The ledger did not return its fee, try again"
+    );
     initialized := true;
   };
 
-  // Deposits are moved to the main account right after the notification. The timer tries again if that failed.
-  ignore Timer.recurringTimer<system>(#seconds 60, func() : async () { await* handler.trigger(10, ctx) });
+  // Deposits are moved to the main account right after the notification. The timer tries again if
+  // that failed.
+  ignore Timer.recurringTimer<system>(
+    #seconds 60,
+    func() : async () { await* handler.trigger(10, ctx) },
+  );
 
   // ---------------------------------------------------------------- Deposit
 
@@ -75,15 +84,27 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
   /// Way 1, step 2: the user tells the shop about the transfer. Returns the new credit.
   public shared ({ caller }) func notify() : async Nat {
     checkUser(caller);
-    if ((await* handler.notify(caller, ctx)) == null) throw Error.reject("Not available, try again later");
+    if (
+      (await* handler.notify(caller, ctx)) == null
+    ) throw Error.reject("Not available, try again later");
     handler.userCredit(caller);
   };
 
-  /// Way 2, step 2: the shop draws the tokens from the main account of the user. Returns the new credit.
+  /// Way 2, step 2: the shop draws the tokens from the main account of the user. Returns the new
+  /// credit.
   public shared ({ caller }) func deposit(amount : Nat) : async Nat {
     checkUser(caller);
-    let source = { owner = caller; subaccount = null };
-    switch (await* handler.depositFromAllowance(caller, source, amount, null, ctx)) {
+    let source = {
+      owner = caller;
+      subaccount = null;
+    };
+    switch (await* handler.depositFromAllowance(
+      caller,
+      source,
+      amount,
+      null,
+      ctx,
+    )) {
       case (#ok _) handler.userCredit(caller);
       case (#err e) throw Error.reject("Deposit failed: " # debug_show e);
     };
@@ -96,7 +117,10 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     credit : Nat;
     purchases : Nat;
   } {
-    { credit = handler.userCredit(caller); purchases = purchased(caller) };
+    {
+      credit = handler.userCredit(caller);
+      purchases = purchased(caller);
+    };
   };
 
   /// Buys one product. The price moves from the credit of the user to the pool.
@@ -106,25 +130,34 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     purchases.add(caller, purchased(caller) + 1);
   };
 
-  /// Takes one product back. Only for the owner. The price moves from the pool to the credit of the user.
+  /// Takes one product back. Only for the owner. The price moves from the pool to the credit of the
+  /// user.
   public shared ({ caller }) func refund(user : Principal) : async () {
     checkOwner(caller);
     let n = purchased(user);
     if (n == 0) throw Error.reject("Nothing to refund");
-    if (not handler.creditUser(user, price, ctx)) throw Error.reject("The revenue was already withdrawn");
+    if (
+      not handler.creditUser(user, price, ctx)
+    ) throw Error.reject("The revenue was already withdrawn");
     purchases.add(user, n - 1 : Nat);
   };
 
   // ---------------------------------------------------------------- Withdrawal
 
-  // `#err` means that no tokens were moved and the credit was returned.
-  // If the outcome of the transfer is unknown then the handler throws. Do not catch that error to refund
-  // the user, the tokens may have been sent. The owner settles it with `resolveWithdrawal`.
+  // `#err` means that no tokens were moved and the credit was returned. If the outcome of the
+  // transfer is unknown then the handler throws. Do not catch that error to refund the user, the
+  // tokens may have been sent. The owner settles it with `resolveWithdrawal`.
 
   /// Withdraws credit of the caller. Returns the amount that has arrived at `to`.
   public shared ({ caller }) func withdraw(to : Account, amount : Nat) : async Nat {
     checkUser(caller);
-    switch (await* handler.withdrawFromCredit(caller, to, amount, null, ctx)) {
+    switch (await* handler.withdrawFromCredit(
+      caller,
+      to,
+      amount,
+      null,
+      ctx,
+    )) {
       case (#ok(_, received)) received;
       case (#err e) throw Error.reject("Withdrawal failed: " # debug_show e);
     };
@@ -133,7 +166,12 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
   /// Withdraws revenue. Returns the amount that has arrived at `to`.
   public shared ({ caller }) func withdrawRevenue(to : Account, amount : Nat) : async Nat {
     checkOwner(caller);
-    switch (await* handler.withdrawFromPool(to, amount, null, ctx)) {
+    switch (await* handler.withdrawFromPool(
+      to,
+      amount,
+      null,
+      ctx,
+    )) {
       case (#ok(_, received)) received;
       case (#err e) throw Error.reject("Withdrawal failed: " # debug_show e);
     };
@@ -141,8 +179,8 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
 
   // ---------------------------------------------------------------- Administration
 
-  /// Revenue that can be withdrawn, whether the handler is frozen, all errors so far, and the transfers
-  /// that the owner has to settle. Only for the owner.
+  /// Revenue that can be withdrawn, whether the handler is frozen, all errors so far, and the
+  /// transfers that the owner has to settle. Only for the owner.
   public query ({ caller }) func status() : async {
     revenue : Nat;
     frozen : Bool;
@@ -166,9 +204,13 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     };
   };
 
-  /// Settles a consolidation with an unknown outcome, see "Unknown outcomes" in the README of the package.
-  /// `executed` is the fee that was paid if the owner has found the transfer on the ledger, and `null` if not.
-  public shared ({ caller }) func resolveConsolidation(user : Principal, executed : ?Nat) : async Bool {
+  /// Settles a consolidation with an unknown outcome, see "Unknown outcomes" in the README of the
+  /// package. `executed` is the fee that was paid if the owner has found the transfer on the
+  /// ledger, and `null` if not.
+  public shared ({ caller }) func resolveConsolidation(
+    user : Principal,
+    executed : ?Nat,
+  ) : async Bool {
     checkOwner(caller);
     handler.resolveConsolidation(user, executed, ctx);
   };
@@ -179,7 +221,8 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     handler.resolveWithdrawal(id, executed, ctx);
   };
 
-  /// Settles a deposit from an allowance with an unknown outcome. `id` is in `unresolved` of `status`.
+  /// Settles a deposit from an allowance with an unknown outcome. `id` is in `unresolved` of
+  /// `status`.
   public shared ({ caller }) func resolveAllowanceDeposit(id : Nat, executed : Bool) : async Bool {
     checkOwner(caller);
     handler.resolveAllowanceDeposit(id, executed, ctx);
@@ -204,7 +247,8 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     if (caller != owner) Runtime.trap("Only the owner can do this");
   };
 
-  /// Traps before `init`, and for the anonymous principal. Everybody can use it, so its credit would belong to everybody.
+  /// Traps before `init`, and for the anonymous principal. Everybody can use it, so its credit
+  /// would belong to everybody.
   func checkUser(caller : Principal) {
     if (caller.isAnonymous()) Runtime.trap("Log in first");
     if (not initialized) Runtime.trap("The shop is not open yet, call `init`");

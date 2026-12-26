@@ -1,0 +1,5 @@
+# Settings for `mops format`, which formats the Motoko code.
+indent-width = 2
+trailing-commas = "multiline"
+imports = "organize"
+block-blank-lines = "trim"

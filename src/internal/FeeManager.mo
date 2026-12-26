@@ -36,11 +36,18 @@ module {
   };
 
   /// The fee for users: ledger fee plus surcharge.
-  public func fee(self : FeeManager, ledger : ICRC84Helper.Ledger) : Nat = ledger.fee() + self.surcharge;
+  public func fee(
+    self : FeeManager,
+    ledger : ICRC84Helper.Ledger,
+  ) : Nat = ledger.fee() + self.surcharge;
 
-  /// Sets the surcharge. It applies to later operations, deposits that are already credited keep the old one.
+  /// Sets the surcharge. It applies to later operations, deposits that are already credited keep
+  /// the old one.
   public func setSurcharge(self : FeeManager, s : Nat, ctx : Types.TokenHandlerContext) {
-    ctx.log(Types.noUser(), #surchargeUpdated({ old = self.surcharge; new = s }));
+    ctx.log(Types.noUser(), #surchargeUpdated({
+      old = self.surcharge;
+      new = s;
+    }));
     self.surcharge := s;
   };
 
@@ -69,13 +76,23 @@ module {
 
   /// Adjusts the fees reserved for all queued deposits to the new ledger fee.
   /// The handler pool pays or receives the difference, credits of users do not change.
-  public func onFeeChanged(self : FeeManager, data : Data.Data<Principal>, old : Nat, new : Nat, ctx : Types.TokenHandlerContext) {
+  public func onFeeChanged(
+    self : FeeManager,
+    data : Data.Data<Principal>,
+    old : Nat,
+    new : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) {
     // One fee is reserved for each deposit, i.e. outstandingFees = ledger fee * number of deposits.
     let delta = (new : Int - old) * data.depositsCount();
     data.changeHandlerPool(-delta);
     let sum = (self.outstandingFees : Int) + delta;
     assert sum >= 0;
     self.outstandingFees := Int.abs(sum);
-    ctx.log(Types.noUser(), #feeUpdated({ old; new; delta }));
+    ctx.log(Types.noUser(), #feeUpdated({
+      old;
+      new;
+      delta;
+    }));
   };
 };

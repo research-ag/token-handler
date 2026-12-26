@@ -3,8 +3,8 @@ import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 
 import TokenHandler "../src";
-import Sim "util/sim_ledger";
 import Util "util/common";
+import Sim "util/sim_ledger";
 
 /// A user.
 let user1 = Principal.fromBlob("1");
@@ -15,7 +15,14 @@ let user3 = Principal.fromBlob("3");
 
 // Fee changes and concurrent calls of `trigger`.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "trigger";
     fee = 3;
     surcharge = 2;
@@ -27,7 +34,12 @@ do {
   ignore ledger.balance_.stage_unlocked(?10);
   assert (await* handler.notify(user1, ctx)) == ?(10, 5);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 5; depositInc = 10; ledgerFee = 3; surcharge = 2 },
+    #newDeposit {
+      creditInc = 5;
+      depositInc = 10;
+      ledgerFee = 3;
+      surcharge = 2;
+    },
   ]);
   assert state() == (10, 0, 1);
   ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 10 }));
@@ -35,7 +47,11 @@ do {
   assert handler.userCredit(user1) == 5; // credit has not been corrected after consolidation
   assert state() == (10, 0, 1);
   assert journal.hasEvents([
-    #feeUpdated({ new = 10; old = 3; delta = 7 }),
+    #feeUpdated({
+      new = 10;
+      old = 3;
+      delta = 7;
+    }),
   ]);
 
   // increase fee while deposit is being consolidated (implicitly)
@@ -52,7 +68,11 @@ do {
   assert handler.userCredit(user1) == 15; // credit has not been corrected after consolidation
   assert state() == (20, 0, 1); // consolidation failed without updated deposit
   assert journal.hasEvents([
-    #feeUpdated({ new = 15; old = 10; delta = 5 }),
+    #feeUpdated({
+      new = 15;
+      old = 10;
+      delta = 5;
+    }),
   ]);
 
   // increase fee while deposit is being consolidated (explicitly)
@@ -61,7 +81,7 @@ do {
 
   assert handler.debitUser(user1, 12, ctx);
   assert journal.hasEvents([
-    #debited(12)
+    #debited(12),
   ]);
 
   assert handler.userCredit(user1) == 3; // initial credit
@@ -72,7 +92,11 @@ do {
   let f1 = async { await* handler.trigger(1, ctx) };
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
-    #feeUpdated({ new = 100; old = 15; delta = 85 }),
+    #feeUpdated({
+      new = 100;
+      old = 15;
+      delta = 85;
+    }),
   ]);
   await f1;
   assert handler.userCredit(user1) == 3; // credit has not been corrected
@@ -85,7 +109,11 @@ do {
   ignore ledger.fee_.stage_unlocked(?5);
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
-    #feeUpdated({ new = 5; old = 100; delta = -95 }),
+    #feeUpdated({
+      new = 5;
+      old = 100;
+      delta = -95;
+    }),
   ]);
 
   assert state() == (20, 0, 1);
@@ -94,7 +122,11 @@ do {
   let f2 = async { await* handler.trigger(1, ctx) };
   ignore await* handler.fetchFee(ctx);
   assert journal.hasEvents([
-    #feeUpdated({ new = 6; old = 5; delta = 1 }),
+    #feeUpdated({
+      new = 6;
+      old = 5;
+      delta = 1;
+    }),
   ]);
   await f2;
   assert state() == (20, 0, 1); // consolidation failed, deposit unchanged
@@ -114,7 +146,11 @@ do {
   assert handler.userCredit(user1) == 3; // credit unchanged
   assert state() == (0, 14, 0); // consolidation successful
   assert journal.hasEvents([
-    #consolidated({ credited = 14; deducted = 20; fee = 6 }),
+    #consolidated({
+      credited = 14;
+      deducted = 20;
+      fee = 6;
+    }),
   ]);
 
   done();
@@ -122,7 +158,14 @@ do {
 
 // With triggerOnNotifications the consolidation starts after the notification.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "trigger on notifications";
     fee = 5;
     surcharge = 2;
@@ -135,7 +178,12 @@ do {
   assert (await* handler.notify(user1, ctx)) == ?(8, 1);
   assert state() == (8, 0, 1);
   assert journal.hasEvents([
-    #newDeposit({ creditInc = 1; depositInc = 8; ledgerFee = 5; surcharge = 2 }),
+    #newDeposit({
+      creditInc = 1;
+      depositInc = 8;
+      ledgerFee = 5;
+      surcharge = 2;
+    }),
   ]);
 
   // Wait until the ledger has responded
@@ -144,7 +192,11 @@ do {
   assert state() == (0, 3, 0); // consolidation successful
   await async (); // the event is logged after the self-call has returned
   assert journal.hasEvents([
-    #consolidated({ credited = 3; deducted = 8; fee = 5 }),
+    #consolidated({
+      credited = 3;
+      deducted = 8;
+      fee = 5;
+    }),
   ]);
 
   done();
@@ -153,7 +205,14 @@ do {
 // The ledger rejects the call: the outcome is unknown. The user stays locked
 // until the administrator has found out what happened.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "unknown outcome";
     fee = 5;
     surcharge = 1;
@@ -173,7 +232,12 @@ do {
   assert not handler.resolveConsolidation(user1, ?5, ctx);
   ledger.balance_.release(i);
   assert (await f) == ?(0, 0);
-  assert journal.hasEvents([#newDeposit({ creditInc = 14; depositInc = 20; ledgerFee = 5; surcharge = 1 })]);
+  assert journal.hasEvents([#newDeposit({
+    creditInc = 14;
+    depositInc = 20;
+    ledgerFee = 5;
+    surcharge = 1;
+  })]);
 
   /// Makes a consolidation with an unknown outcome and checks that the user stays locked.
   /// `index` is the number of the ledger transfer in this test.
@@ -185,7 +249,14 @@ do {
     assert handler.state().balance.underway == 20;
     assert handler.unresolvedConsolidations() == [(user1, 20)];
     assert journal.hasEvents([
-      #error("Consolidation outcome unknown: " # debug_show { p = user1; deposit = 20; fee = 5; message = "Response rejected. Method name: unknown outcome transfer. Index: " # index.toText() # "." })
+      #error("Consolidation outcome unknown: " # debug_show {
+        p = user1;
+        deposit = 20;
+        fee = 5;
+        message = "Response rejected. Method name: unknown outcome transfer. Index: "
+        # index.toText()
+        # ".";
+      }),
     ]);
   };
 
@@ -207,7 +278,11 @@ do {
   assert state() == (0, 15, 0);
   assert handler.userCredit(user1) == 14;
   assert handler.handlerCredit() == 1;
-  assert journal.hasEvents([#consolidated({ credited = 15; deducted = 20; fee = 5 })]);
+  assert journal.hasEvents([#consolidated({
+    credited = 15;
+    deducted = 20;
+    fee = 5;
+  })]);
   assert not handler.resolveConsolidation(user1, ?5, ctx);
   assert handler.unresolvedConsolidations() == [];
 
@@ -232,7 +307,11 @@ do {
       ledgerFee = 5;
       surcharge = 1;
     }),
-    #consolidated({ credited = 15; deducted = 20; fee = 5 }),
+    #consolidated({
+      credited = 15;
+      deducted = 20;
+      fee = 5;
+    }),
   ]);
 
   done();
@@ -240,7 +319,14 @@ do {
 
 // After a BadFee response the same deposit is tried again with the new fee.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "retry with new fee";
     fee = 5;
   });
@@ -267,8 +353,16 @@ do {
       ledgerFee = 5;
       surcharge = 0;
     }),
-    #feeUpdated({ new = 7; old = 5; delta = 2 }),
-    #consolidated({ credited = 13; deducted = 20; fee = 7 }),
+    #feeUpdated({
+      new = 7;
+      old = 5;
+      delta = 2;
+    }),
+    #consolidated({
+      credited = 13;
+      deducted = 20;
+      fee = 7;
+    }),
   ]);
   done();
 };
@@ -276,7 +370,11 @@ do {
 // A deposit that the ledger refuses to transfer does not block smaller deposits.
 do {
   let ledger = Sim.Sim(Util.own(), 1);
-  let { handler; ctx; journal } = Util.createHandler(ledger, false);
+  let {
+    handler;
+    ctx;
+    journal;
+  } = Util.createHandler(ledger, false);
   ignore await* handler.fetchFee(ctx);
   ledger.mint(ledger.dep(user1), 1000);
   ignore await* handler.notify(user1, ctx);
@@ -293,7 +391,14 @@ do {
 
 // Order and number of the consolidations of several users.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "several users";
     fee = 5;
   });
@@ -303,7 +408,12 @@ do {
   assert (await* handler.notify(user1, ctx)) == ?(6, 1);
   assert state() == (6, 0, 1);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 1; depositInc = 6; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 1;
+      depositInc = 6;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // user2 notify with balance > fee
@@ -311,7 +421,12 @@ do {
   assert (await* handler.notify(user2, ctx)) == ?(10, 5);
   assert state() == (16, 0, 2);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 5; depositInc = 10; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 5;
+      depositInc = 10;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // trigger only 1 consolidation (the maximum one)
@@ -321,7 +436,11 @@ do {
     assert ledger.transfer_.state(i) == #responded;
     assert state() == (6, 5, 1); // user2 funds consolidated
     assert journal.hasEvents([
-      #consolidated({ credited = 5; deducted = 10; fee = 5 }),
+      #consolidated({
+        credited = 5;
+        deducted = 10;
+        fee = 5;
+      }),
     ]);
   };
 
@@ -330,7 +449,12 @@ do {
   assert (await* handler.notify(user2, ctx)) == ?(10, 5);
   assert state() == (16, 5, 2);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 5; depositInc = 10; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 5;
+      depositInc = 10;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // trigger consolidation of all the deposits
@@ -342,8 +466,16 @@ do {
     assert (ledger.transfer_.state(i), ledger.transfer_.state(j)) == (#responded, #responded);
     assert state() == (0, 11, 0); // all deposits consolidated
     assert journal.hasEvents([
-      #consolidated({ credited = 5; deducted = 10; fee = 5 }),
-      #consolidated({ credited = 1; deducted = 6; fee = 5 }),
+      #consolidated({
+        credited = 5;
+        deducted = 10;
+        fee = 5;
+      }),
+      #consolidated({
+        credited = 1;
+        deducted = 6;
+        fee = 5;
+      }),
     ]);
   };
 
@@ -352,7 +484,12 @@ do {
   assert (await* handler.notify(user1, ctx)) == ?(6, 1);
   assert state() == (6, 11, 1);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 1; depositInc = 6; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 1;
+      depositInc = 6;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // user2 notify again
@@ -360,7 +497,12 @@ do {
   assert (await* handler.notify(user2, ctx)) == ?(10, 5);
   assert state() == (16, 11, 2);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 5; depositInc = 10; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 5;
+      depositInc = 10;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // user3 notify with balance > fee
@@ -368,7 +510,12 @@ do {
   assert (await* handler.notify(user3, ctx)) == ?(8, 3);
   assert state() == (24, 11, 3);
   assert journal.hasEvents([
-    #newDeposit { creditInc = 3; depositInc = 8; ledgerFee = 5; surcharge = 0 },
+    #newDeposit {
+      creditInc = 3;
+      depositInc = 8;
+      ledgerFee = 5;
+      surcharge = 0;
+    },
   ]);
 
   // trigger consolidation of all the deposits (n >= deposit_number)
@@ -382,8 +529,19 @@ do {
     assert (ledger.transfer_.state(i), ledger.transfer_.state(j)) == (#responded, #responded);
     assert state() == (14, 16, 2); // only user2 deposit consolidated
     assert journal.hasEvents([
-      #consolidated({ credited = 5; deducted = 10; fee = 5 }),
-      #error("Consolidation outcome unknown: " # debug_show { p = user3; deposit = 8; fee = 5; message = "Response rejected. Method name: several users transfer. Index: " # debug_show j # "." }),
+      #consolidated({
+        credited = 5;
+        deducted = 10;
+        fee = 5;
+      }),
+      #error("Consolidation outcome unknown: " # debug_show {
+        p = user3;
+        deposit = 8;
+        fee = 5;
+        message = "Response rejected. Method name: several users transfer. Index: "
+        # debug_show j
+        # ".";
+      }),
     ]);
   };
 
@@ -394,7 +552,14 @@ do {
 // The transfer was made with the old fee, but the fee reserved for the deposit
 // has already been adjusted to the new fee. The difference goes back to the handler pool.
 do {
-  let { handler; ctx; journal; ledger; state; done } = await* Util.setup({
+  let {
+    handler;
+    ctx;
+    journal;
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
     Util.defaults with name = "fee change during consolidation";
     fee = 5;
   });
@@ -417,7 +582,11 @@ do {
     ignore ledger.fee_.stage_unlocked(?3);
     ignore await* handler.fetchFee(ctx);
     assert journal.hasEvents([
-      #feeUpdated({ new = 3; old = 5; delta = -2 }),
+      #feeUpdated({
+        new = 3;
+        old = 5;
+        delta = -2;
+      }),
     ]);
     assert handler.handlerCredit() == 2;
     ledger.transfer_.release(i);
@@ -428,7 +597,11 @@ do {
   assert handler.handlerCredit() == 0;
   assert handler.state().users.locked == 0;
   assert journal.hasEvents([
-    #consolidated({ credited = 15; deducted = 20; fee = 5 }),
+    #consolidated({
+      credited = 15;
+      deducted = 20;
+      fee = 5;
+    }),
   ]);
 
   // scenario 2: fee increases
@@ -449,7 +622,11 @@ do {
     ignore ledger.fee_.stage_unlocked(?4);
     ignore await* handler.fetchFee(ctx);
     assert journal.hasEvents([
-      #feeUpdated({ new = 4; old = 3; delta = 1 }),
+      #feeUpdated({
+        new = 4;
+        old = 3;
+        delta = 1;
+      }),
     ]);
     assert handler.handlerCredit() == -1;
     ledger.transfer_.release(i);
@@ -460,7 +637,11 @@ do {
   assert handler.handlerCredit() == 0;
   assert handler.state().users.locked == 0;
   assert journal.hasEvents([
-    #consolidated({ credited = 17; deducted = 20; fee = 3 }),
+    #consolidated({
+      credited = 17;
+      deducted = 20;
+      fee = 3;
+    }),
   ]);
 
   done();

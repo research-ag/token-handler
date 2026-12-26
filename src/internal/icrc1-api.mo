@@ -10,10 +10,10 @@ import Principal "mo:core/Principal";
 /// actor ("ryjl3-tyaaa-aaaaa-aaaba-cai") : ICRC1.Service;
 /// ```
 ///
-/// Finally it defines a type `API` that abstracts the ledger's API from the actor.
-/// It is a record of shared functions.
-/// This type is useful to pass the ledger's API around without having to pass around the actor.
-/// It is also useful for testing purposes because one can easily mock the ledger's API without having to create an actor.
+/// Finally it defines a type `API` that abstracts the ledger's API from the actor. It is a record
+/// of shared functions. This type is useful to pass the ledger's API around without having to pass
+/// around the actor. It is also useful for testing purposes because one can easily mock the
+/// ledger's API without having to create an actor.
 ///
 /// This module is general-purpose. It is not specific to the TokenHandler.
 module ICRC1 {
@@ -21,7 +21,10 @@ module ICRC1 {
   public type Subaccount = Blob;
 
   /// An account on the ledger. A missing subaccount is the same as 32 zero bytes.
-  public type Account = { owner : Principal; subaccount : ?Subaccount };
+  public type Account = {
+    owner : Principal;
+    subaccount : ?Subaccount;
+  };
 
   /// Arguments of `icrc1_transfer`.
   public type TransferArgs = {
@@ -56,7 +59,10 @@ module ICRC1 {
     /// The ledger cannot execute transfers at the moment.
     #TemporarilyUnavailable;
     /// Any other error.
-    #GenericError : { error_code : Nat; message : Text };
+    #GenericError : {
+      error_code : Nat;
+      message : Text;
+    };
   };
 
   /// Response of `icrc1_transfer`.
@@ -84,7 +90,10 @@ module ICRC1 {
     /// The ledger cannot execute transfers at the moment.
     #TemporarilyUnavailable;
     /// Any other error.
-    #GenericError : { error_code : Nat; message : Text };
+    #GenericError : {
+      error_code : Nat;
+      message : Text;
+    };
   };
 
   /// Arguments of `icrc2_transfer_from`.
@@ -113,9 +122,10 @@ module ICRC1 {
     #Err : TransferFromError;
   };
 
-  // Note: The functions icrc1_fee and icrc1_balance_of in the type below are actually query functions.
-  // However, for an inter-canister call it makes no difference if we declare them as query or not.
-  // If we don't declare them as query then this gives us more flexibility for testing.
+  // Note: The functions icrc1_fee and icrc1_balance_of in the type below are actually query
+  // functions. However, for an inter-canister call it makes no difference if we declare them as
+  // query or not. If we don't declare them as query then this gives us more flexibility for
+  // testing.
   /// The functions of an ICRC-1 and ICRC-2 ledger that this package uses.
   public type Service = actor {
     /// Returns the fee of the ledger.
