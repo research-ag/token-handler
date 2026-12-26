@@ -9,8 +9,11 @@ import ICRC1 "../src/icrc1-api";
 import Sim "util/sim_ledger";
 import Util "util/common";
 
+/// A user.
 let user1 = Principal.fromBlob("1");
+/// Another user.
 let user2 = Principal.fromBlob("2");
+/// Source of the deposits.
 let external = Util.external();
 
 do {

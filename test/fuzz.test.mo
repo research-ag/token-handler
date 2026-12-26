@@ -9,6 +9,7 @@ import TokenHandler "../src";
 import Sim "util/sim_ledger";
 import Util "util/common";
 
+/// The users of all rounds.
 let users : [Principal] = [Principal.fromBlob("1"), Principal.fromBlob("2"), Principal.fromBlob("3"), Principal.fromBlob("4"), Principal.fromBlob("5")];
 /// Has enough credit that withdrawals are not limited by deposits which are not consolidated yet.
 let whale = Principal.fromBlob("W");
@@ -17,6 +18,7 @@ let source = { owner = Principal.fromBlob("s"); subaccount = null : ?Blob };
 /// Destination of all withdrawals.
 let destination = Util.external();
 
+/// State of `random`.
 var seed = 0;
 /// Pseudo-random number below `n`. The sequence depends only on `seed`, so a failure can be repeated.
 func random(n : Nat) : Nat {
@@ -25,15 +27,25 @@ func random(n : Nat) : Nat {
 };
 
 // Number of successful operations. They are checked at the end, a test that only sees refusals is worthless.
+/// Attempts of any kind.
 var operations = 0;
+/// Deposits by transfer.
 var deposits = 0;
+/// Deposits via allowance.
 var draws = 0;
+/// Withdrawals from credit.
 var withdrawals = 0;
+/// Withdrawals from the pool.
 var poolWithdrawals = 0;
+/// Rounds with at least one consolidation.
 var consolidations = 0;
+/// Refusals because of a wrong fee.
 var badFees = 0;
+/// Withdrawals settled by `resolveAll`.
 var settledWithdrawals = 0;
+/// Consolidations settled by `resolveAll`.
 var settledConsolidations = 0;
+/// Deposits via allowance settled by `resolveAll`.
 var settledDraws = 0;
 
 for (round in Nat.range(0, 150)) {
@@ -135,6 +147,7 @@ for (round in Nat.range(0, 150)) {
   if (handler.state().flow.consolidated > 0) consolidations += 1;
 };
 
+/// All counters, for the output.
 let counts = {
   operations;
   deposits;

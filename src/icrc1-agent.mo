@@ -22,10 +22,11 @@ import ICRC1 "icrc1-api";
 ///
 /// This module is general-purpose. It is not specific to the TokenHandler.
 module {
-  /// #CallIcrc1LedgerError: the call was not executed by the ledger, nothing was transferred.
-  /// #CallOutcomeUnknown: the call failed but the ledger may have executed the transfer.
+  /// Error of a transfer that has no response from the ledger, see `classify`.
   public type CallFailure = {
+    /// The call was not executed by the ledger, nothing was transferred.
     #CallIcrc1LedgerError;
+    /// The call failed but the ledger may have executed the transfer. The value is the error message.
     #CallOutcomeUnknown : Text;
   };
 
@@ -50,12 +51,16 @@ module {
   /// Error of an `icrc2_transfer_from` call.
   public type TransferFromError = ICRC1.TransferFromError or CallFailure;
 
+  /// Result of `transfer`. `#ok` contains the transaction index.
   public type TransferResult = R.Result<Nat, TransferError>;
 
+  /// Result of `transfer_from`. `#ok` contains the transaction index.
   public type TransferFromResult = R.Result<Nat, TransferFromError>;
 
+  /// Result of `balance_of`.
   public type BalanceResult = R.Result<Nat, { #CallIcrc1LedgerError }>;
 
+  /// Result of `fetchFee`.
   public type FeeResult = R.Result<Nat, { #CallIcrc1LedgerError }>;
 
   /// Reads the fee from the ledger.

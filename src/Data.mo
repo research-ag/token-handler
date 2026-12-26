@@ -3,10 +3,16 @@ import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Order "mo:core/Order";
 
+/// The registry of users: the lock, credit and deposit of each key, and their sums.
+/// It is generic in the type of the key. TokenHandler uses `Principal`.
 module {
+  /// The content of one key. `tree` and `depositsTree` share the same value.
   type Value = {
+    /// True while a notification or consolidation is underway, or while the outcome of a consolidation is unknown.
     var lock : Bool;
+    /// The credit, i.e. what the service owes to the user.
     var credit : Nat;
+    /// The tracked deposit, 0 if there is none.
     var deposit : Nat;
   };
 
@@ -23,10 +29,15 @@ module {
   /// registry. An `Entry` from before the removal then points to a value that is not in the registry any more, and
   /// changes to its credit are missing there although the sums change. A lock is content, hence a locked entry stays valid.
   public module Entry {
+    /// Handle for one key. It is only valid for a short time, see the module `Entry`.
     public type Entry<K> = {
+      /// True if the registry contains `value`.
       var inside : Bool;
+      /// The key.
       key_ : K;
+      /// The content of the key.
       value : Value;
+      /// The registry that the entry belongs to.
       state : Data.Data<K>;
     };
 
@@ -114,18 +125,31 @@ module {
   /// Registry of all keys with a credit, a deposit or a lock.
   /// `depositsTree` contains the keys with a deposit, sorted by amount.
   public module Data {
+    /// The stable state of a registry. Change it only with the functions of `Entry` and `Data`, they keep the sums correct.
     public type Data<K> = {
+      /// The content of each key.
       var tree : Map.Map<K, Value>;
+      /// The keys with a deposit, sorted by amount. The values are the same objects as in `tree`.
       var depositsTree : Map.Map<(deposit : Nat, key : K), Value>;
+      /// The handler credit: surcharges minus corrections of fees. It can be negative.
       var handlerPool : Int;
+      /// Number of tree accesses, see `lookupCount`.
       var lookupCount_ : Nat;
+      /// Number of keys in `tree`.
       var size_ : Nat;
+      /// Number of locked keys.
       var locks_ : Nat;
+      /// Sum of all credits.
       var credit_sum : Nat;
+      /// Number of keys in `depositsTree`.
       var deposits_count : Nat;
+      /// Sum of all deposits.
       var deposit_sum : Nat;
+      /// Deposits that are too small to consolidate, see `updateUnusableDeposit`.
       unusable_deposit : {
+        /// False if `sum` can be outdated.
         var correct : Bool;
+        /// Sum of these deposits when it was last known.
         var sum : Nat;
       };
     };

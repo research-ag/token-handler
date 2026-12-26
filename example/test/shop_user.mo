@@ -6,6 +6,7 @@ import Ledger "ledger";
 
 /// Calls the shop and the ledger with its own principal.
 actor class User(shop : Shop.Shop, ledger : Ledger.Ledger) = self {
+  /// An account on the ledger. A missing subaccount is the same as 32 zero bytes.
   type Account = { owner : Principal; subaccount : ?Blob };
 
   /// Calls the shop, see `Shop.depositAccount`.

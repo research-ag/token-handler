@@ -4,7 +4,9 @@ import Principal "mo:core/Principal";
 import TokenHandler "../src";
 import Util "util/common";
 
+/// A user.
 let user1 = Principal.fromBlob("1");
+/// Another user.
 let user2 = Principal.fromBlob("2");
 
 do {

@@ -46,31 +46,49 @@ module {
   /// An allowance deposit whose outcome is unknown.
   public type AllowanceDeposit = Types.AllowanceDeposit;
 
-  /// Statistics returned by `state`. `credit.pool` is the handler credit (see `handlerCredit`), not the pool.
-  /// `credit.total` is the credit of all users plus the handler credit.
+  /// Statistics returned by `state`.
   public type State = {
+    /// Tokens that the service owns on the ledger.
     balance : {
+      /// Tracked deposits in the deposit accounts: `underway` + `queued`.
       deposited : Nat;
+      /// Deposits with a consolidation that is in flight or has an unknown outcome.
       underway : Nat;
+      /// Deposits that wait for their consolidation.
       queued : Nat;
+      /// Tokens in the main account, as far as the handler knows.
       consolidated : Nat;
+      /// Deposits that are large enough to consolidate. `correct` is false if the value can be outdated.
       usableDeposit : (deposit : Int, correct : Bool);
     };
+    /// Totals since the handler was created.
     flow : {
+      /// Amounts that consolidations have moved to the main account, without ledger fees.
       consolidated : Nat;
+      /// Amounts that left the main account, including ledger fees.
       withdrawn : Nat;
     };
+    /// What the service owes.
     credit : {
+      /// Credit of all users plus the handler credit.
       total : Int;
+      /// The handler credit. This is not the pool, see `handlerCredit` and `poolCredit`.
       pool : Int;
     };
+    /// Number of users.
     users : {
+      /// Users with a deposit that is not consolidated yet.
       queued : Nat;
+      /// Users that are locked.
       locked : Nat;
+      /// Users with a lock, credit or deposit.
       total : Nat;
     };
+    /// Details about deposits.
     depositManager : DepositManager.State;
+    /// Details about withdrawals.
     withdrawalManager : WithdrawalManager.State;
+    /// The fees.
     feeManager : FeeManager.State;
   };
 

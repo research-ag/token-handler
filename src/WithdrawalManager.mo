@@ -12,23 +12,34 @@ import ICRC1Agent "icrc1-agent";
 import ICRC84Helper "icrc84-helper";
 import Types "types";
 
+/// Withdrawals from the credit of users and from the pool.
 module {
 
+  /// Totals returned by `state`.
   public type State = {
+    /// Sum of all amounts that left the main account, including ledger fees.
     totalWithdrawn : Nat;
+    /// Credit that is reserved for withdrawals that are in flight or have an unknown outcome.
     lockedFunds : Nat;
   };
 
+  /// Reasons why nothing was transferred.
   public type WithdrawError = ICRC1.TransferError or {
+    /// The ledger could not be called.
     #CallIcrc1LedgerError;
+    /// The amount is not larger than the fee.
     #TooLowQuantity;
+    /// The user or the pool has less credit than the amount.
     #InsufficientCredit;
   };
 
+  /// Response of `withdraw`. `withdrawnAmount` is the amount that the recipient got.
   public type WithdrawResponse = Result<(transactionIndex : Nat, withdrawnAmount : Nat), WithdrawError>;
 
+  /// The state of this module.
   public type WithdrawalManager = Types.WithdrawalManager;
 
+  /// Events of this module.
   public type LogEvent = Types.WithdrawalManagerLogEvent;
 
   /// Creates the state of the manager. Nothing was withdrawn yet.

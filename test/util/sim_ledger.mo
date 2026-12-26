@@ -7,10 +7,12 @@ import VarArray "mo:core/VarArray";
 import ICRC84 "mo:icrc-84";
 import ICRC1 "../../src/icrc1-api";
 
+/// A ledger for tests of many calls in random order.
 module {
   /// Ledger with real balances. Its only caller is the canister `own`.
   /// `transfer_from` applies the rule of the DFINITY ledger: from == spender needs no allowance.
   public class Sim(own : Principal, initialFee : Nat) = self {
+    /// The current fee.
     public var feeNow = initialFee;
     /// All other accounts have given an allowance.
     public var openAllowance = false;
@@ -18,14 +20,18 @@ module {
     public var loseAnswer : () -> Bool = func() = false;
     /// Whether transfers are executed if their answer is lost.
     public var executeLost = false;
+    /// See `receivedLost`.
     let lost = Map.empty<Blob, Nat>();
+    /// See `latestFee`.
     let fees = Map.empty<Blob, Nat>();
     /// Transfers to this account are burns, their fee is 0.
     public let minting : ICRC1.Account = {
       owner = Principal.fromBlob("mint");
       subaccount = null;
     };
+    /// Balance of each account. The key is `k` of the account.
     public let bal = Map.empty<Blob, Nat>();
+    /// The default subaccount.
     let zero = VarArray.repeat<Nat8>(0, 32).toBlob();
     /// Key of an account in `bal`. A missing subaccount equals 32 zero bytes.
     func k(a : ICRC1.Account) : Blob {

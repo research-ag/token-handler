@@ -6,8 +6,11 @@ import TokenHandler "../src";
 import Sim "util/sim_ledger";
 import Util "util/common";
 
+/// A user.
 let user1 = Principal.fromBlob("1");
+/// Another user.
 let user2 = Principal.fromBlob("2");
+/// A third user.
 let user3 = Principal.fromBlob("3");
 
 // Fee changes and concurrent calls of `trigger`.

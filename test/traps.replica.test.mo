@@ -8,13 +8,15 @@ import TokenHandler "../src";
 import TokenHandlerContext "../src/TokenHandlerContext";
 import ICRC1 "../src/icrc1-api";
 
-// The ledger functions are methods of this actor. `run` is called through a message so that its traps are contained.
+/// The ledger functions are methods of this actor. `run` is called through a message so that its traps are contained.
 persistent actor Test {
+  /// The operations that `run` can execute.
   type Operation = {
     #notify;
     #trigger;
     #withdraw;
     #withdrawFromPool;
+    /// Withdraws, then the code of the application traps.
     #withdrawAndTrap;
     #allowance;
     #fetchFee;
@@ -24,14 +26,20 @@ persistent actor Test {
     #unpause;
   };
 
+  /// The user of all operations.
   let user = Principal.fromBlob("\01");
+  /// Destination of all withdrawals and source of all allowance deposits.
   let external : ICRC1.Account = {
     owner = Principal.fromBlob("\02");
     subaccount = null;
   };
+  /// True if the log function shall trap.
   var trapOnLog = false;
+  /// True if the ledger shall reject transfers.
   var rejectTransfer = false;
+  /// The fee of the ledger.
   var ledgerFee = 5;
+  /// Number of calls that the ledger received.
   var ledgerCalls = 0;
 
   /// Ledger function, see ICRC-1.
@@ -54,6 +62,7 @@ persistent actor Test {
     #Ok 1;
   };
 
+  /// The tested handler.
   let handler = TokenHandler.new({
     ownPrincipal = Principal.fromActor(Test);
     initialFee = 5;
@@ -66,6 +75,7 @@ persistent actor Test {
       case _ if (trapOnLog) Runtime.trap("trap in log");
     };
   };
+  /// Its context, with this actor as ledger.
   transient let ctx = TokenHandlerContext.new(handler, { fee; balance_of; transfer; transfer_from }, log);
   /// Context for the same handler, but with a ledger that the system rejects all calls to.
   func ctxWithLedger(ledger : Text) : TokenHandler.TokenHandlerContext = TokenHandlerContext.new(handler, TokenHandler.buildLedgerApi(Principal.fromText(ledger)), log);

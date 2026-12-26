@@ -17,22 +17,26 @@ import TokenHandlerContext "mo:token-handler/TokenHandlerContext";
 /// `ledger` is the token that the shop accepts, `price` the price of one product in its smallest unit.
 /// The principal that deploys the canister becomes the owner.
 shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat) = self {
+  /// An account on the ledger. A missing subaccount is the same as 32 zero bytes.
   type Account = { owner : Principal; subaccount : ?Blob };
 
+  /// May withdraw the payments and settle transfers with an unknown outcome.
   let owner = deployer;
+  /// Number of products that each customer has bought.
   let purchases = Map.empty<Principal, Nat>();
+  /// Error events of the handler: time, user and text.
   let errors = List.empty<(Time.Time, Principal, Text)>();
 
   // ---------------------------------------------------------------- Setup
 
-  // The handler is stable: credits survive an upgrade.
+  /// Keeps the books of the shop. It is stable: credits survive an upgrade.
   let handler = TokenHandler.new({
     ownPrincipal = Principal.fromActor(self);
     initialFee = 0; // replaced by `init`
     triggerOnNotifications = true;
   });
 
-  // The context contains functions, so it is created again after each upgrade.
+  /// Connects the handler with the ledger. It contains functions, so it is created again after each upgrade.
   transient let ctx = TokenHandlerContext.new(
     handler,
     TokenHandler.buildLedgerApi(ledger),
@@ -43,6 +47,7 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     },
   );
 
+  /// True when the ledger fee is known.
   var initialized = false;
 
   /// Reads the ledger fee. Nobody can make a deposit before this has worked.

@@ -6,16 +6,24 @@ import { Data } "Data";
 import ICRC84Helper "icrc84-helper";
 import Types "types";
 
+/// The surcharge, and the ledger fees that are reserved for future consolidations.
 module {
+  /// Events of this module.
   public type LogEvent = Types.FeeManagerLogEvent;
 
+  /// Fees returned by `state`.
   public type State = {
+    /// The tracked fee of the ledger.
     ledger : Nat;
+    /// The fee for users: `ledger` + `surcharge`.
     deposit : Nat;
+    /// The part of the fee that the service keeps.
     surcharge : Nat;
+    /// Ledger fees that are reserved for tracked deposits.
     outstandingFees : Nat;
   };
 
+  /// The state of this module.
   public type FeeManager = Types.FeeManager;
 
   /// Creates the state of the manager. There is no surcharge.

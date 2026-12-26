@@ -6,8 +6,11 @@ import TokenHandler "../src";
 import Sim "util/sim_ledger";
 import Util "util/common";
 
+/// A user.
 let user1 = Principal.fromBlob("1");
+/// Another user.
 let user2 = Principal.fromBlob("2");
+/// External account.
 let external = Util.external();
 
 // A deposit can only decrease by a consolidation. If it is found lower otherwise then the handler freezes.

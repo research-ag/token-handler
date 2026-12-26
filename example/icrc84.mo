@@ -22,20 +22,23 @@ shared ({ caller = deployer }) actor class Example() = self {
   // The actor does not compile if it does not match the ICRC-84 standard.
   transient let _ : ICRC84.ICRC84 = self;
 
-  type Token = Principal; // the ledger
+  /// A token, identified by its ledger.
+  type Token = Principal;
+  /// An entry of the journal.
   type Event = (Time.Time, Token, user : Principal, TokenHandler.LogEvent);
 
+  /// May add tokens and settle transfers with an unknown outcome.
   let admin = deployer;
 
   // ---------------------------------------------------------------- Tokens
 
-  // stable: credits survive an upgrade
+  /// One handler per token. They are stable: credits survive an upgrade.
   let handlers = Map.empty<Token, TokenHandler.TokenHandler>();
 
+  /// All events of all handlers.
   // A service with many users should limit or archive its events.
   let journal = List.empty<Event>();
 
-  // The contexts contain functions, so they are created again after each upgrade.
   /// Connects a handler with its ledger and with the journal.
   func newContext(token : Token, handler : TokenHandler.TokenHandler) : TokenHandler.TokenHandlerContext {
     TokenHandlerContext.new(
@@ -45,6 +48,7 @@ shared ({ caller = deployer }) actor class Example() = self {
     );
   };
 
+  /// One context per token. They contain functions, so they are created again after each upgrade.
   transient let contexts = Map.empty<Token, TokenHandler.TokenHandlerContext>();
   for ((token, handler) in handlers.entries()) contexts.add(token, newContext(token, handler));
 

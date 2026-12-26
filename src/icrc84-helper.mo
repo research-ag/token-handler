@@ -15,12 +15,16 @@ import Types "types";
 /// The functions in this module do not retry any ledger calls if they fail.
 module {
 
+  /// Balance of a deposit account.
   type BalanceResult = ICRC1Agent.BalanceResult;
 
+  /// Result of a consolidation or withdrawal.
   type TransferResult = ICRC1Agent.TransferResult;
 
+  /// Result of a transfer from an allowance.
   type DrawResult = ICRC1Agent.TransferFromResult;
 
+  /// The tracked fee of one ledger.
   public type Ledger = Types.Ledger;
 
   /// Creates the state for one ledger. `initial_fee` is used until the fee is updated.

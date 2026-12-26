@@ -6,7 +6,9 @@ import Principal "mo:core/Principal";
 
 import TokenHandler "../../src";
 
+/// Checks that the events of a handler agree with its state.
 module {
+  /// A logged event with its user.
   type Event = (Principal, TokenHandler.LogEvent);
 
   /// Rebuilds the books from the logged events alone, per user.
@@ -14,19 +16,28 @@ module {
   /// An event is logged after its operation was booked, hence the events of concurrent operations can be in
   /// another order than the bookings. Values can be negative in between, only the result counts.
   public class Books() {
+    /// An amount for each user.
     type Balances = Map.Map<Principal, Int>;
 
+    /// Tracked deposits.
     let deposits : Balances = Map.empty();
+    /// Credits.
     let credits : Balances = Map.empty();
+    /// Credit that is reserved for withdrawals.
     let locked : Balances = Map.empty();
+    /// Stands for the pool.
     let noPrincipal = Principal.fromBlob("");
 
+    /// Sum of all consolidated amounts.
     var totalConsolidated = 0;
+    /// Sum of all amounts drawn from allowances.
     var totalDrawn = 0;
+    /// Sum of all withdrawn amounts, including ledger fees.
     var totalWithdrawn = 0;
+    /// Credit in the pool.
     var pool : Int = 0;
-    // The handler pool plus the fees reserved for deposits. The log does not always tell how a fee change
-    // is split between the two, because the fee can change between a consolidation and its event.
+    /// The handler pool plus the fees reserved for deposits. The log does not always tell how a fee change
+    /// is split between the two, because the fee can change between a consolidation and its event.
     var handlerPoolAndFees : Int = 0;
 
     /// Adds `delta` to the balance of `p`.
@@ -142,8 +153,11 @@ module {
 
   /// Records the events of a handler.
   public class TestJournal(handler : TokenHandler.TokenHandler) {
+    /// All events in the order in which they were logged.
     let events = List.empty<Event>();
+    /// The books according to the checked events.
     let books : Books = Books();
+    /// Number of events that are already part of `books`.
     var checked = 0;
 
     /// Log function for the context of the handler.

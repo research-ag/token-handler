@@ -10,27 +10,42 @@ import ICRC1Agent "icrc1-agent";
 import ICRC84Helper "icrc84-helper";
 import Types "types";
 
+/// Deposits by a transfer to the deposit account of a user: detection (`notify`) and transfer to the main account
+/// (consolidation, `trigger`).
 module {
 
+  /// Totals returned by `state`.
   public type State = {
+    /// True if notifications are paused.
     paused : Bool;
+    /// Sum of all amounts that consolidations have moved to the main account, without ledger fees.
     totalConsolidated : Nat;
+    /// Sum of all credits given for deposits. Only for statistics.
     totalCredited : Nat;
+    /// The tokens in the deposit accounts, as far as they are tracked.
     funds : {
+      /// All tracked deposits: `underway` + `queued`.
       deposited : Nat;
+      /// Deposits with a consolidation that is in flight or has an unknown outcome.
       underway : Nat;
+      /// Deposits that wait for their consolidation.
       queued : Nat;
     };
   };
 
+  /// Reasons why a consolidation failed.
   public type ConsolidationError = ICRC1.TransferError or {
+    /// The ledger could not be called.
     #CallIcrc1LedgerError;
   };
 
+  /// Events of this module.
   public type LogEvent = Types.DepositManagerLogEvent;
 
+  /// Result of a consolidation. `#ok` contains the transaction index.
   public type TransferResponse = Result<Nat, ConsolidationError>;
 
+  /// The state of this module.
   public type DepositManager = Types.DepositManager;
 
   /// Creates the state of the manager. Notifications are not paused.

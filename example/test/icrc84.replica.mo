@@ -8,7 +8,7 @@ import Example "../icrc84";
 import Ledger "ledger";
 import Stranger "stranger";
 
-// The deployer of the service. It is both the admin and a user.
+/// The deployer of the service. It is both the admin and a user.
 actor Test {
   /// Error message of `f`, `null` if it does not fail.
   func failure(f : () -> async* ()) : async* ?Text {

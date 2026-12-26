@@ -7,12 +7,18 @@ import Runtime "mo:core/Runtime";
 
 /// The part of an ICRC-1 and ICRC-2 ledger that the examples need. For tests only.
 actor class Ledger(initialFee : Nat) {
+  /// An account on the ledger. A missing subaccount is the same as 32 zero bytes.
   public type Account = { owner : Principal; subaccount : ?Blob };
 
+  /// Balance of each account.
   let balances = Map.empty<Account, Nat>();
+  /// Allowances by owner of the tokens and spender.
   let allowances = Map.empty<(Account, Account), Nat>();
+  /// The fee of each transfer.
   var fee = initialFee;
+  /// Index of the latest block.
   var block = 0;
+  /// See `failAfterNextTransfer`.
   var failAfterTransfer = false;
 
   /// Order of accounts. A missing subaccount equals 32 zero bytes, like on a real ledger.
@@ -49,8 +55,11 @@ actor class Ledger(initialFee : Nat) {
 
   // ---------------------------------------------------------------- ICRC-1 and ICRC-2
 
+  /// The errors that this ledger returns.
   type TransferError = {
+    /// The caller expected another fee.
     #BadFee : { expected_fee : Nat };
+    /// The account has less than the amount plus the fee.
     #InsufficientFunds : { balance : Nat };
   };
 

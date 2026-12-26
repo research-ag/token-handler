@@ -12,19 +12,27 @@ import { Data; Entry } "Data";
 import FeeManager "FeeManager";
 import Types "types";
 
+/// Deposits that the service draws from an allowance (ICRC-2).
 module {
+  /// Reasons why nothing was drawn.
   public type DepositFromAllowanceError = ICRC1.TransferFromError or {
+    /// The ledger could not be called.
     #CallIcrc1LedgerError;
   };
 
+  /// Response of `depositFromAllowance`.
   public type DepositFromAllowanceResponse = R.Result<(credited : Nat, txid : Nat), DepositFromAllowanceError>;
 
+  /// Events of this module.
   public type LogEvent = Types.AllowanceManagerLogEvent;
 
+  /// Totals returned by `state`.
   public type State = {
+    /// Sum of all amounts that arrived in the main account: credits plus surcharges.
     totalCredited : Nat;
   };
 
+  /// The state of this module.
   public type AllowanceManager = Types.AllowanceManager;
 
   /// Creates the state of the manager. Nothing was drawn yet.

@@ -7,19 +7,27 @@ import TokenHandlerContext "../src/TokenHandlerContext";
 import MockLedger "util/mock_ledger";
 import Util "util/common";
 
+/// External account.
 let external = Util.external();
+/// User with credit only.
 let withCredit = Principal.fromBlob("1");
+/// User with credit and a deposit.
 let withDeposit = Principal.fromBlob("2");
+/// User that was deleted, the root of the old tree.
 let deleted1 = Principal.fromBlob("3");
+/// User with a consolidation underway.
 let underway = Principal.fromBlob("4");
+/// User that was deleted, a leaf of the old tree.
 let deleted2 = Principal.fromBlob("5");
 
+/// Content of `withCredit`.
 let v1 = { var lock = false; var credit = 5; var deposit = 0 };
+/// Content of `withDeposit`.
 let v2 = { var lock = false; var credit = 17; var deposit = 20 };
-// its consolidation was underway when the canister was stopped
+/// Content of `underway`. Its consolidation was underway when the canister was stopped.
 let v4 = { var lock = true; var credit = 5; var deposit = 8 };
 
-// Deleted entries stay in the old trees with value `null`, also as inner nodes.
+/// Stable data of version 0.0.4. Deleted entries stay in the old trees with value `null`, also as inner nodes.
 let old : Migration.StableDataV1 = {
   data = {
     tree = #node(
@@ -56,8 +64,11 @@ let old : Migration.StableDataV1 = {
   allowanceManager = { totalCredited = 10 };
 };
 
+/// The migrated handler.
 let handler = Migration.migrateStableDataV1(old, { ownPrincipal = Util.own(); triggerOnNotifications = true });
+/// Its ledger.
 let ledger = MockLedger.MockLedger("migration");
+/// Its context.
 let ctx = TokenHandlerContext.new(handler, ledger, func(_, _) {});
 
 // all values are taken over

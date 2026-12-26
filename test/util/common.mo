@@ -8,6 +8,7 @@ import ICRC1 "../../src/icrc1-api";
 import MockLedger "mock_ledger";
 import TestJournal "test_journal";
 
+/// What several tests need: accounts, and a handler with a mocked ledger.
 module {
   /// Principal of the canister that owns the handler.
   public func own() : Principal = Principal.fromBlob("\AA");
@@ -21,13 +22,19 @@ module {
     subaccount = ?"\00\01\02\03\04\05\06\07\08\09\0a\0b\0c\0d\0e\0f\10\11\12\13\14\15\16\17\18\19\1a\1b\1c\1d\1e\1f";
   };
 
+  /// Options of `setup`.
   public type Options = {
+    /// Shown by the mocked ledger if the test makes a mistake.
     name : Text;
+    /// The ledger fee.
     fee : Nat;
+    /// The surcharge.
     surcharge : Nat;
+    /// See `TokenHandler.new`.
     triggerOnNotifications : Bool;
   };
 
+  /// No fees, and consolidations only by `trigger`.
   public let defaults : Options = {
     name = "";
     fee = 0;
@@ -35,9 +42,13 @@ module {
     triggerOnNotifications = false;
   };
 
+  /// A handler with all that is needed to call it.
   public type Handler = {
+    /// The tested handler.
     handler : TokenHandler.TokenHandler;
+    /// Its context.
     ctx : TokenHandler.TokenHandlerContext;
+    /// Records its events.
     journal : TestJournal.TestJournal;
   };
 
@@ -53,7 +64,9 @@ module {
     { handler; ctx; journal };
   };
 
+  /// Result of `setup`.
   public type Setup = Handler and {
+    /// The ledger. The test stages its responses.
     ledger : MockLedger.MockLedger;
     /// (deposited, consolidated, number of queued deposits)
     state : () -> (Nat, Nat, Nat);

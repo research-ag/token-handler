@@ -14,18 +14,26 @@ import Types "types";
 /// - `migrateStableDataV2`: the record of development versions before 0.1.0
 module {
 
+  /// Red-black tree of the package `base`, as version 0.0.4 stored it.
   type Tree<K, V> = {
+    /// Color, left subtree, key with value, right subtree. The value is null if the key was deleted.
     #node : ({ #R; #B }, Tree<K, V>, (K, ?V), Tree<K, V>);
+    /// Empty tree.
     #leaf;
   };
 
+  /// Content of one user. It is the same as in the current version, see `Data`.
   type Value = {
+    /// See `Data`.
     var lock : Bool;
+    /// See `Data`.
     var credit : Nat;
+    /// See `Data`.
     var deposit : Nat;
   };
 
   /// Equals `TokenHandler.StableData` in version 0.0.4.
+  /// The fields have the same meaning as the fields with these names in `Types.TokenHandler`.
   public type StableDataV1 = {
     data : {
       tree : Tree<Principal, Value>;
@@ -53,7 +61,7 @@ module {
   };
 
   /// The `TokenHandler` record of the development versions before 0.1.0 (commits 04fedae to 864b4c6). It does not
-  /// store transfers with an unknown outcome.
+  /// store transfers with an unknown outcome. The fields have the same meaning as in `Types.TokenHandler`.
   public type StableDataV2 = {
     ownPrincipal : Principal;
     data : Data.Data<Principal>;

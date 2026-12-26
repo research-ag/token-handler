@@ -3,9 +3,12 @@ import Principal "mo:core/Principal";
 import { Data; Entry } "Data";
 import Types "types";
 
+/// Credit of the pool, and changes of credit without a ledger call.
 module {
+  /// Events of this module.
   public type LogEvent = Types.CreditManagerLogEvent;
 
+  /// The state of this module.
   public type CreditManager = Types.CreditManager;
 
   /// Creates the state of the manager. The pool is empty.

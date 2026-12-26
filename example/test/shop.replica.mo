@@ -4,7 +4,7 @@ import Shop "../shop";
 import Ledger "ledger";
 import User "shop_user";
 
-// The deployer and therefore the owner of the shop.
+/// The deployer and therefore the owner of the shop.
 actor Test {
   /// Returns true if `f` throws an error.
   func fails(f : () -> async* ()) : async* Bool {

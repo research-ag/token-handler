@@ -10,7 +10,9 @@ import ICRC1 "../src/icrc1-api";
 import Sim "util/sim_ledger";
 import Util "util/common";
 
+/// A user.
 let user1 = Principal.fromBlob("1");
+/// Destination of the withdrawals.
 let external = Util.external();
 
 /// Expected arguments of a withdrawal to `external`.

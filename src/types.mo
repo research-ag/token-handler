@@ -4,38 +4,59 @@ import Set "mo:core/Set";
 import { Data } "Data";
 import ICRC1 "icrc1-api";
 
+/// Types that several modules share. The managers define the functions for the types with their names.
 module {
 
   /// The complete state of a handler for one ledger. It is stable.
   public type TokenHandler = {
+    /// The canister that owns the main account and the deposit accounts.
     ownPrincipal : Principal;
+    /// Lock, credit and deposit of each user.
     data : Data.Data<Principal>;
+    /// State of the deposits by transfer.
     depositManager : DepositManager;
+    /// State of the pool.
     creditManager : CreditManager;
+    /// Surcharge and reserved fees.
     feeManager : FeeManager;
+    /// The tracked fee of the ledger.
     ledger : Ledger;
+    /// State of the withdrawals.
     withdrawalManager : WithdrawalManager;
+    /// State of the deposits via allowance.
     allowanceManager : AllowanceManager;
+    /// True if each new deposit schedules a consolidation.
     var triggerOnNotifications : Bool;
+    /// True after an error in the books was found. Most functions then trap, see `isFrozen`.
     var isFrozen_ : Bool;
   };
 
   /// Ledger functions and callbacks for a `TokenHandler`. It is not stable.
   /// Create it with `TokenHandlerContext.new`, the fee accounting depends on `onFeeChanged`.
   public type TokenHandlerContext = {
+    /// The functions of the ledger.
     api : ICRC1.API;
+    /// The same as in the handler.
     ownPrincipal : Principal;
+    /// Checks the books, and freezes the handler if they are wrong. Returns false in that case.
     assertInvariant : () -> Bool;
+    /// Corrects the reserved fees after a change of the ledger fee.
     onFeeChanged : (oldFee : Nat, newFee : Nat) -> ();
+    /// Receives each event with the user it belongs to. The principal is empty if there is no user.
     log : (Principal, LogEvent) -> ();
   };
 
+  /// The tracked fee of a ledger, see `ICRC84Helper`.
   public type Ledger = {
+    /// The last known fee.
     var fee : Nat;
+    /// True while `loadFee` is underway.
     var feeLock : Bool;
   };
 
+  /// State of the deposits via allowance.
   public type AllowanceManager = {
+    /// Sum of all amounts that arrived in the main account: credits plus surcharges.
     var totalCredited : Nat;
     /// Id of the next allowance deposit.
     var nextId : Nat;
@@ -43,6 +64,7 @@ module {
     unresolved : Map.Map<Nat, AllowanceDeposit>;
   };
 
+  /// A deposit via allowance. It is only stored if its outcome is unknown.
   public type AllowanceDeposit = {
     /// The user who gets the credit.
     p : Principal;
@@ -54,55 +76,80 @@ module {
     surcharge : Nat;
   };
 
+  /// Events of deposits via allowance.
   public type AllowanceManagerLogEvent = {
     /// `amount` = credited + surcharge. It does not include the ledger fee.
     #allowanceDrawn : {
+      /// The amount that arrived in the main account.
       amount : Nat;
+      /// The credit for the user.
       credited : Nat;
+      /// The part that the service keeps.
       surcharge : Nat;
     };
   };
 
+  /// State of the deposits by transfer.
   public type DepositManager = {
+    /// True if notifications are paused.
     var paused : Bool;
+    /// Sum of all amounts that consolidations have moved to the main account, without ledger fees.
     var totalConsolidated : Nat;
+    /// Sum of all credits given for deposits. Only for statistics.
     var totalCredited : Nat;
+    /// Sum of the deposits with a consolidation that is in flight or has an unknown outcome.
     var underwayFunds : Nat;
     /// Users with a consolidation whose outcome is unknown.
     unresolved : Set.Set<Principal>;
   };
 
+  /// Events of deposits by transfer.
   public type DepositManagerLogEvent = {
     /// A deposit was detected for a user without tracked deposit. The fees are charged now.
     #newDeposit : {
+      /// The detected deposit.
       depositInc : Nat;
+      /// The credit for the user: deposit minus both fees.
       creditInc : Nat;
+      /// The fee that is reserved for the consolidation.
       ledgerFee : Nat;
+      /// The part that the service keeps.
       surcharge : Nat;
     };
     /// The tracked deposit increased. No fees are charged for the increase.
     #depositInc : Nat;
     /// `credited` arrived in the main account, `deducted` = credited + fee.
     #consolidated : {
+      /// The amount that left the deposit account.
       deducted : Nat;
+      /// The amount that arrived in the main account.
       credited : Nat;
+      /// The ledger fee.
       fee : Nat;
     };
   };
 
+  /// Surcharge and reserved fees.
   public type FeeManager = {
+    /// The part of the fee that the service keeps.
     var surcharge : Nat;
+    /// Ledger fees that are reserved for tracked deposits.
     var outstandingFees : Nat;
   };
 
+  /// Events of fee changes.
   public type FeeManagerLogEvent = {
     /// `delta` is the change of the fees that are reserved for the queued deposits.
     #feeUpdated : { old : Nat; new : Nat; delta : Int };
+    /// The service has changed the surcharge.
     #surchargeUpdated : { old : Nat; new : Nat };
   };
 
+  /// State of the withdrawals.
   public type WithdrawalManager = {
+    /// Sum of all amounts that left the main account, including ledger fees.
     var totalWithdrawn : Nat;
+    /// Credit that is reserved for withdrawals that are in flight or have an unknown outcome.
     var lockedFunds : Nat;
     /// Id of the next withdrawal.
     var nextId : Nat;
@@ -110,9 +157,11 @@ module {
     unresolved : Map.Map<Nat, Withdrawal>;
   };
 
+  /// A withdrawal. It is only stored if its outcome is unknown.
   public type Withdrawal = {
     /// The user whose credit was used, null for a withdrawal from the pool.
     p : ?Principal;
+    /// The account that receives the tokens.
     to : ICRC1.Account;
     /// The deducted credit.
     creditAmount : Nat;
@@ -120,27 +169,38 @@ module {
     withdrawn : Nat;
   };
 
+  /// Events of withdrawals.
   public type WithdrawalManagerLogEvent = {
     /// `amount` = deducted credit, `withdrawn` includes the ledger fee.
     #withdraw : {
+      /// The account that received the tokens.
       to : ICRC1.Account;
+      /// The deducted credit.
       amount : Nat;
+      /// The amount that left the main account.
       withdrawn : Nat;
+      /// The part that the service keeps.
       surcharge : Nat;
     };
     /// Credit was locked for a withdrawal (positive), or returned because nothing was transferred (negative).
     #locked : Int;
   };
 
+  /// State of the pool.
   public type CreditManager = {
+    /// Credit that belongs to the service, for example payments of users.
     var pool : Nat;
   };
 
+  /// Events of credit changes without a ledger call.
   public type CreditManagerLogEvent = {
+    /// Moved from the pool to the user.
     #credited : Nat;
+    /// Moved from the user to the pool.
     #debited : Nat;
   };
 
+  /// All events that are passed to the log function of the context.
   public type LogEvent = DepositManagerLogEvent or AllowanceManagerLogEvent or WithdrawalManagerLogEvent or CreditManagerLogEvent or FeeManagerLogEvent or {
     /// The handler was frozen, or the outcome of a transfer is unknown.
     #error : Text;
