@@ -380,15 +380,17 @@ flowchart TD
   L --> W[WithdrawalManager]
   L --> CM[CreditManager]
   L --> FM[FeeManager]
+  L --> A[icrc84-helper]
+  L --> DA[Data]
   D --> FM
   AM --> FM
   W --> FM
   W --> CM
-  D --> A[icrc84-helper]
+  D --> A
   AM --> A
   W --> A
   FM --> A
-  CM --> DA[Data]
+  CM --> DA
   FM --> DA
   D --> DA
   AM --> DA
