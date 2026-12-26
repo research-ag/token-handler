@@ -78,7 +78,7 @@ module {
     let #ok latestDeposit = await* ICRC84Helper.loadDeposit(icrc84, p, ctx) else return null;
 
     let prevDeposit = entry.deposit();
-    // Only this package takes tokens out of a deposit account, and not while the entry is locked.
+    // Only a consolidation takes tokens out of a deposit account, and it needs the lock that this function holds.
     // Hence a lower balance means that something is seriously wrong.
     if (latestDeposit < prevDeposit) {
       // `trap` freezes the handler but does not abort execution
