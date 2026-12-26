@@ -362,6 +362,8 @@ Users that were locked in the old data are in `unresolvedConsolidations` afterwa
 Canisters that store the `TokenHandler` record of a commit from `04fedae` to `864b4c6` need `Migration.migrateStableDataV2`, because the record has new fields. The function can be called in a `with migration` expression:
 
 ```motoko
+import Principal "mo:core/Principal";
+
 import TokenHandler "mo:token-handler";
 import Migration "mo:token-handler/Migration";
 
@@ -370,8 +372,13 @@ import Migration "mo:token-handler/Migration";
     handler : TokenHandler.TokenHandler;
   } = { handler = Migration.migrateStableDataV2(old.handler) }
 )
-persistent actor {
-  let handler : TokenHandler.TokenHandler;
+persistent actor class Service() = self {
+  // the initial value is only used for a new canister
+  let handler = TokenHandler.new({
+    ownPrincipal = Principal.fromActor(self);
+    initialFee = 0;
+    triggerOnNotifications = true;
+  });
 };
 
 ```
