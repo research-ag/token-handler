@@ -383,7 +383,7 @@ persistent actor class Service() = self {
 
 ```
 
-Locked users and withdrawals are taken over in the same way as from version 0.0.4. A frozen handler stays frozen. Remove the expression in the next upgrade.
+Locked users and withdrawals are taken over in the same way as from version 0.0.4. A frozen handler stays frozen. The migration works only once. Remove the expression right after the upgrade, otherwise the next upgrade is refused. The data stays unchanged in that case.
 
 ## Implementation
 
