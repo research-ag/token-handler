@@ -4,7 +4,7 @@ import Runtime "mo:core/Runtime";
 
 import TokenHandler "../../src";
 import TokenHandlerContext "../../src/TokenHandlerContext";
-import ICRC1 "../../src/icrc1-api";
+import ICRC1 "../../src/internal/icrc1-api";
 import MockLedger "mock_ledger";
 import TestJournal "test_journal";
 

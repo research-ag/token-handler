@@ -5,7 +5,7 @@ import Principal "mo:core/Principal";
 import Text "mo:core/Text";
 import VarArray "mo:core/VarArray";
 import ICRC84 "mo:icrc-84";
-import ICRC1 "../../src/icrc1-api";
+import ICRC1 "../../src/internal/icrc1-api";
 
 /// A ledger for tests of many calls in random order.
 module {

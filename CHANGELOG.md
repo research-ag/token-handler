@@ -3,6 +3,7 @@
 ## 0.1.0
 
 - Breaking: `TokenHandler` is a stable record with module functions. Use `Migration.migrateStableDataV1` for data from 0.0.4, and `migrateStableDataV2` for the record of a development version
+- Breaking: the public modules are `lib`, `TokenHandlerContext` and `Migration`. All others are in `src/internal/`. The response and error types of withdrawals and allowance deposits are now exported by `lib`
 - Require moc 2.2.0, which fixes `finally` clauses that did not run
 - Each transfer runs in its own self-call together with its bookkeeping. A trap in later code cannot undo it
 - Withdrawals and allowance deposits throw if the outcome of the transfer is unknown. The credit is not returned in this case

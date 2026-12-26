@@ -2,7 +2,7 @@ import List "mo:core/List";
 
 import AsyncTester "mo:async-test";
 
-import ICRC1 "../../src/icrc1-api";
+import ICRC1 "../../src/internal/icrc1-api";
 
 /// A ledger for tests of single calls.
 module {

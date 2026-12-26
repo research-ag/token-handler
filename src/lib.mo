@@ -21,15 +21,15 @@ import Prim "mo:prim";
 
 import ICRC84 "mo:icrc-84";
 
-import AllowanceManager "AllowanceManager";
-import CreditManager "CreditManager";
-import { Data; Entry } "Data";
-import DepositManager "DepositManager";
-import FeeManager "FeeManager";
-import ICRC1 "icrc1-api";
-import ICRC84Helper "icrc84-helper";
-import WithdrawalManager "WithdrawalManager";
-import Types "types";
+import AllowanceManager "internal/AllowanceManager";
+import CreditManager "internal/CreditManager";
+import { Data; Entry } "internal/Data";
+import DepositManager "internal/DepositManager";
+import FeeManager "internal/FeeManager";
+import ICRC1 "internal/icrc1-api";
+import ICRC84Helper "internal/icrc84-helper";
+import WithdrawalManager "internal/WithdrawalManager";
+import Types "internal/types";
 
 module {
 
@@ -45,6 +45,16 @@ module {
 
   /// An allowance deposit whose outcome is unknown.
   public type AllowanceDeposit = Types.AllowanceDeposit;
+
+  /// Response of `withdrawFromPool` and `withdrawFromCredit`. `withdrawnAmount` is the amount that the recipient got.
+  public type WithdrawResponse = WithdrawalManager.WithdrawResponse;
+  /// Reasons why a withdrawal did not transfer anything.
+  public type WithdrawError = WithdrawalManager.WithdrawError;
+
+  /// Response of `depositFromAllowance`.
+  public type DepositFromAllowanceResponse = AllowanceManager.DepositFromAllowanceResponse;
+  /// Reasons why an allowance deposit did not transfer anything.
+  public type DepositFromAllowanceError = AllowanceManager.DepositFromAllowanceError;
 
   /// Statistics returned by `state`.
   public type State = {
@@ -293,7 +303,7 @@ module {
     amount : Nat,
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
-  ) : async* AllowanceManager.DepositFromAllowanceResponse {
+  ) : async* DepositFromAllowanceResponse {
     requireNotFrozen(self);
     let ret = await* self.allowanceManager.depositFromAllowance(
       self.ledger,
@@ -334,7 +344,7 @@ module {
     amount : Nat,
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
-  ) : async* WithdrawalManager.WithdrawResponse {
+  ) : async* WithdrawResponse {
     await* withdraw(self, null, to, amount, expectedFee, ctx);
   };
 
@@ -349,7 +359,7 @@ module {
     creditAmount : Nat,
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
-  ) : async* WithdrawalManager.WithdrawResponse {
+  ) : async* WithdrawResponse {
     await* withdraw(self, ?p, to, creditAmount, expectedFee, ctx);
   };
 
@@ -361,7 +371,7 @@ module {
     creditAmount : Nat,
     expectedFee : ?Nat,
     ctx : Types.TokenHandlerContext,
-  ) : async* WithdrawalManager.WithdrawResponse {
+  ) : async* WithdrawResponse {
     requireNotFrozen(self);
     let ret = await* self.withdrawalManager.withdraw(
       self.ledger,

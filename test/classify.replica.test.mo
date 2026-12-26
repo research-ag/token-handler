@@ -6,7 +6,7 @@ import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 import Text "mo:core/Text";
 
-import Transfer "../src/Transfer";
+import Transfer "../src/internal/Transfer";
 import Callee "util/callee";
 
 /// Calls another canister in all states in which a call can fail.

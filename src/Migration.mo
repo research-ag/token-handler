@@ -5,8 +5,8 @@ import Order "mo:core/Order";
 import Principal "mo:core/Principal";
 import Set "mo:core/Set";
 
-import { Data } "Data";
-import Types "types";
+import { Data } "internal/Data";
+import Types "internal/types";
 
 /// Migration of older stable data to the current `TokenHandler` record.
 ///

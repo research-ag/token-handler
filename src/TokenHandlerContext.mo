@@ -1,5 +1,5 @@
-import ICRC1 "icrc1-api";
-import Types "types";
+import ICRC1 "internal/icrc1-api";
+import Types "internal/types";
 import TokenHandler "lib";
 
 /// The context connects a `TokenHandler` with its ledger and with the log of the application.

@@ -5,7 +5,7 @@ import Runtime "mo:core/Runtime";
 import Text "mo:core/Text";
 
 import TokenHandler "../src";
-import ICRC1 "../src/icrc1-api";
+import ICRC1 "../src/internal/icrc1-api";
 import Sim "util/sim_ledger";
 import Util "util/common";
 
