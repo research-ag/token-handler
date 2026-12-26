@@ -35,8 +35,7 @@ persistent actor Test {
   };
 
   /// The callee did not run: a refund is right.
-  func assertNotCalled(f : () -> async* (), hasText : Text -> Bool) : async* () {
-    let (result, message) = await* failure(f);
+  func assertNotCalled((result, message) : ({ #notCalled; #unknown : Text }, Text), hasText : Text -> Bool) {
     if (result != #notCalled or not hasText(message)) Runtime.trap("not recognized: " # message);
   };
 
@@ -55,7 +54,7 @@ persistent actor Test {
 
     // The canister does not have the method.
     let other = actor (id.toText()) : actor { missing : () -> async () };
-    await* assertNotCalled(func() : async* () { await other.missing() }, func(m) = m.startsWith(#text "IC0536: "));
+    assertNotCalled(await* failure(func() : async* () { await other.missing() }), func(m) = m.startsWith(#text "IC0536: "));
 
     // The callee chooses the text.
     for (text in [prefix # " is stopped", prefix # " is stopping", "IC0536: no such method", ""].values()) {
@@ -67,12 +66,14 @@ persistent actor Test {
     held := true;
     let waiting = callee.waitFor(hold);
     let stopped = management.stop_canister({ canister_id = id });
-    await* assertNotCalled(func() : async* () { await callee.ok() }, func(m) = m == prefix # " is stopping");
+    let stopping = await* failure(func() : async* () { await callee.ok() });
 
-    // The canister is stopped.
-    held := false;
+    held := false; // before the check, otherwise a failed check would never return
     await waiting;
     await stopped;
-    await* assertNotCalled(func() : async* () { await callee.ok() }, func(m) = m == prefix # " is stopped");
+    assertNotCalled(stopping, func(m) = m == prefix # " is stopping");
+
+    // The canister is stopped.
+    assertNotCalled(await* failure(func() : async* () { await callee.ok() }), func(m) = m == prefix # " is stopped");
   };
 };
