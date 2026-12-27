@@ -3,7 +3,7 @@
 /// Create one `TokenHandler` with `new` for each ledger and store it in a stable variable.
 /// Most functions also need a `TokenHandlerContext`, see the module `TokenHandlerContext`.
 ///
-/// Copyright: 2023 - 2025 MR Research AG
+/// Copyright: 2023 - 2026 MR Research AG
 ///
 /// Main author: Timo Hanke (timohanke)
 ///
