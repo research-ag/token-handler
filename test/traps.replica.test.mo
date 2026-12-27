@@ -4,6 +4,7 @@ import Array "mo:core/Array";
 import Error "mo:core/Error";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
+import Time "mo:core/Time";
 
 import TokenHandler "../src";
 import TokenHandlerContext "../src/TokenHandlerContext";
@@ -48,6 +49,11 @@ actor Test {
   /// Number of calls that the ledger received.
   var ledgerCalls = 0;
 
+  /// The latest transfer that this ledger has received, as text.
+  var lastRequest = "";
+  /// The management canister. A call takes at least one round, so the clock advances.
+  let ic = actor ("aaaaa-aa") : actor { raw_rand : () -> async Blob };
+
   /// Ledger function, see ICRC-1.
   public func fee() : async Nat {
     ledgerCalls += 1;
@@ -59,14 +65,16 @@ actor Test {
     100;
   };
   /// Ledger function, see ICRC-1. Succeeds unless `rejectTransfer` is set.
-  public func transfer(_ : ICRC1.TransferArgs) : async ICRC1.TransferResult {
+  public func transfer(args : ICRC1.TransferArgs) : async ICRC1.TransferResult {
     ledgerCalls += 1;
+    lastRequest := debug_show args;
     if (rejectTransfer) throw Error.reject("rejected by the ledger");
     #Ok 1;
   };
   /// Ledger function, see ICRC-2. Succeeds unless `rejectTransfer` is set.
-  public func transfer_from(_ : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
+  public func transfer_from(args : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
     ledgerCalls += 1;
+    lastRequest := debug_show args;
     if (rejectTransfer) throw Error.reject("rejected by the ledger");
     #Ok 1;
   };
@@ -282,6 +290,9 @@ actor Test {
       let (id, _) = list[0];
       let before = (handler.state(), handler.userCredit(user));
 
+      let request = lastRequest;
+      let start = Time.now();
+
       let ledgerCallsBefore = ledgerCalls;
       for (ledger in ["rrkah-fqaaa-aaaaa-aaaaq-cai", "aaaaa-aa"].values()) {
         let #err(#StillUnknown _) = await* handler.retryTransfer(
@@ -294,13 +305,19 @@ actor Test {
       assert handler.unresolvedTransfers() == list;
       assert ledgerCalls == ledgerCallsBefore;
 
+      // The clock has advanced, but the request must be the same. The tests with a simulated ledger
+      // cannot check this, because their clock stands still.
+      while (Time.now() == start) ignore await ic.raw_rand();
+
       // rejected again, and the event is lost
       assert await* trapsInLog(#retry);
+      assert ledgerCalls == ledgerCallsBefore + 1 and lastRequest == request;
       assert handler.unresolvedTransfers() == list;
       assert (handler.state(), handler.userCredit(user)) == before;
 
       rejectTransfer := false;
       assert await* trapsInLog(#retry);
+      assert ledgerCalls == ledgerCallsBefore + 2 and lastRequest == request;
       assert handler.unresolvedTransfers() == [];
       assert handler.assertInvariant(ctx);
     };
