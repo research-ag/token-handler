@@ -16,7 +16,6 @@ import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
-import Set "mo:core/Set";
 import Text "mo:core/Text";
 import ICRC84 "mo:icrc-84";
 import Prim "mo:prim";
@@ -29,6 +28,8 @@ import {
 } "internal/Data";
 import DepositManager "internal/DepositManager";
 import FeeManager "internal/FeeManager";
+import Transfer "internal/Transfer";
+import Unresolved "internal/Unresolved";
 import WithdrawalManager "internal/WithdrawalManager";
 import ICRC1 "internal/icrc1-api";
 import ICRC84Helper "internal/icrc84-helper";
@@ -42,11 +43,21 @@ module {
   /// Events that are passed to the log function of the context.
   public type LogEvent = Types.LogEvent;
 
+  /// A transfer whose outcome is unknown.
+  public type Transfer = Types.Transfer;
+  /// The purpose of such a transfer.
+  public type TransferKind = Types.TransferKind;
   /// A withdrawal whose outcome is unknown.
   public type Withdrawal = Types.Withdrawal;
-
+  /// A consolidation whose outcome is unknown.
+  public type Consolidation = Types.Consolidation;
   /// An allowance deposit whose outcome is unknown.
   public type AllowanceDeposit = Types.AllowanceDeposit;
+
+  /// Response of `retryTransfer`. The value is the transaction index.
+  public type RetryResponse = Unresolved.RetryResponse;
+  /// Reasons why a retry did not settle the transfer.
+  public type RetryError = Unresolved.RetryError;
 
   /// Response of `withdrawFromPool` and `withdrawFromCredit`. `withdrawnAmount` is the amount that
   /// the recipient got.
@@ -142,6 +153,7 @@ module {
     depositManager = DepositManager.new();
     allowanceManager = AllowanceManager.new();
     withdrawalManager = WithdrawalManager.new();
+    transfers = Transfer.new();
     var triggerOnNotifications = options.triggerOnNotifications;
     ownPrincipal = options.ownPrincipal;
     var isFrozen_ = false;
@@ -166,7 +178,7 @@ module {
 
   /// Returns `true` if the handler is frozen after an unexpected error. Then `notify` returns null,
   /// `trigger` does nothing, and all functions that change credit, transfer tokens or fetch the fee
-  /// trap. The exceptions are the `resolve*` functions. See `unfreeze`.
+  /// trap. The exception is `resolveTransfer`. See `unfreeze`.
   public func isFrozen(self : TokenHandler) : Bool = self.isFrozen_;
 
   /// Unfreezes the handler after the reason was investigated. A frozen handler stays frozen across
@@ -330,6 +342,7 @@ module {
   ) : async* ?(Nat, Nat) {
     if (self.isFrozen_) return null;
     let ?result = await* self.depositManager.notify(
+      self.transfers,
       self.ledger,
       self.data,
       self.feeManager,
@@ -357,6 +370,7 @@ module {
   ) : async* DepositFromAllowanceResponse {
     requireNotFrozen(self);
     let ret = await* self.allowanceManager.depositFromAllowance(
+      self.transfers,
       self.ledger,
       self.data,
       self.feeManager,
@@ -376,6 +390,7 @@ module {
   public func trigger(self : TokenHandler, n : Nat, ctx : Types.TokenHandlerContext) : async* () {
     if (self.isFrozen_) return;
     await* self.depositManager.trigger(
+      self.transfers,
       self.ledger,
       self.data,
       self.feeManager,
@@ -441,6 +456,7 @@ module {
   ) : async* WithdrawResponse {
     requireNotFrozen(self);
     let ret = await* self.withdrawalManager.withdraw(
+      self.transfers,
       self.ledger,
       self.data,
       self.creditManager,
@@ -455,86 +471,72 @@ module {
     ret;
   };
 
-  /// Returns the users with a consolidation whose outcome is unknown, and their deposits. See
-  /// `resolveConsolidation`.
-  public func unresolvedConsolidations(self : TokenHandler) : [(p : Principal, deposit : Nat)] {
-    self.depositManager.unresolved.values().map(
-      func(p) = (p, self.data.entry(p).deposit())
-    ).toArray();
-  };
-
-  /// Settles a consolidation whose outcome was unknown (an #error event was logged and `p` stayed
-  /// locked). `executed` is null if the ledger did not execute the transfer, otherwise the fee it
-  /// paid. Returns `false` and changes nothing if `p` is not in `unresolvedConsolidations` or if
-  /// the fee is not possible. Only for administrators.
-  public func resolveConsolidation(
-    self : TokenHandler,
-    p : Principal,
-    executed : ?Nat,
-    ctx : Types.TokenHandlerContext,
-  ) : Bool {
-    let ret = self.depositManager.resolve(
-      self.ledger,
-      self.data,
-      self.feeManager,
-      p,
-      executed,
-      ctx,
-    );
-    ignore ctx.assertInvariant();
-    ret;
-  };
-
-  /// Returns the withdrawals whose outcome is unknown, with their ids. See `resolveWithdrawal`.
-  public func unresolvedWithdrawals(
+  /// Returns the transfers whose outcome is unknown, with their ids. Transfers that are in flight
+  /// are not included. An #error event with the id was logged for each of them.
+  ///
+  /// Until it is settled, the amount of a withdrawal stays in `lockedFunds`, the user of a
+  /// consolidation stays locked, and an allowance deposit is not credited.
+  public func unresolvedTransfers(
     self : TokenHandler
-  ) : [(id : Nat, Withdrawal)] = self.withdrawalManager.unresolved.entries().toArray();
+  ) : [(id : Nat, Transfer)] = self.transfers.unresolved.entries().toArray();
 
-  /// Settles a withdrawal whose outcome was unknown (an #error event was logged and the amount
-  /// stayed in `lockedFunds`). `id` is in the #error event and in `unresolvedWithdrawals`.
-  /// `executed` tells whether the ledger executed the transfer. If not then the credit is returned.
-  /// Returns `false` and changes nothing if `id` is not in `unresolvedWithdrawals`. Each withdrawal
-  /// can be settled only once, and not while it is in flight. Only for administrators.
-  public func resolveWithdrawal(
-    self : TokenHandler,
-    id : Nat,
-    executed : Bool,
-    ctx : Types.TokenHandlerContext,
-  ) : Bool {
-    let ret = self.withdrawalManager.resolve(
-      self.data,
-      self.creditManager,
-      id,
-      executed,
-      ctx,
-    );
-    ignore ctx.assertInvariant();
-    ret;
-  };
-
-  /// Returns the allowance deposits whose outcome is unknown, with their ids. See
-  /// `resolveAllowanceDeposit`.
-  public func unresolvedAllowanceDeposits(
-    self : TokenHandler
-  ) : [(id : Nat, AllowanceDeposit)] = self.allowanceManager.unresolved.entries().toArray();
-
-  /// Settles an allowance deposit whose outcome was unknown (an #error event was logged and nothing
-  /// was credited). `id` is in the #error event and in `unresolvedAllowanceDeposits`. `executed`
-  /// tells whether the ledger executed the transfer. If it did then the user gets the credit.
-  /// Returns `false` and changes nothing if `id` is not in `unresolvedAllowanceDeposits`. Only for
+  /// Settles a transfer whose outcome was unknown, after an administrator looked it up on the
+  /// ledger. The ledger stores the memo "token-handler:" with the id for each transfer. `executed`
+  /// tells whether the ledger has executed it. The credit of a withdrawal that was not executed is
+  /// returned, an allowance deposit that was executed is credited.
+  ///
+  /// Returns `false` and changes nothing if `id` is not in `unresolvedTransfers`, or if a
+  /// consolidation from migrated data cannot have been executed. Each transfer can be settled only
+  /// once, and not while it is in flight. The application must restrict this function to its
   /// administrators.
-  public func resolveAllowanceDeposit(
+  public func resolveTransfer(
     self : TokenHandler,
     id : Nat,
     executed : Bool,
     ctx : Types.TokenHandlerContext,
   ) : Bool {
-    let ret = self.allowanceManager.resolve(
-      self.data,
+    let ret = self.resolve(
       id,
       executed,
       ctx,
     );
+    ignore ctx.assertInvariant();
+    ret;
+  };
+
+  /// Allows or forbids `retryTransfer`. It is forbidden in a new handler.
+  ///
+  /// Allow it only if the ledger detects duplicates as ICRC-1 describes it: within a time window it
+  /// answers #Duplicate to a request with the same arguments, `memo` and `created_at_time`, and
+  /// after the window it answers #TooOld. The DFINITY ledgers do this. With a ledger that does not,
+  /// a retry can **pay a second time**. The handler cannot find out what the ledger does.
+  ///
+  /// The application must restrict this function to its administrators.
+  public func allowRetries(self : TokenHandler, allowed : Bool) {
+    self.transfers.retriesAllowed := allowed;
+  };
+
+  /// Returns `true` if `retryTransfer` is allowed.
+  public func retriesAllowed(self : TokenHandler) : Bool = self.transfers.retriesAllowed;
+
+  /// Sends a transfer whose outcome is unknown to the ledger again, with exactly the same request.
+  /// If the ledger has executed the first request then it reports a duplicate, otherwise it
+  /// executes the transfer now. In both cases the transfer is settled as executed, and the
+  /// transaction index is returned. Any other answer proves nothing: then the transfer stays in
+  /// `unresolvedTransfers` and the result is #StillUnknown.
+  ///
+  /// It works only within the time window of the ledger, which is 24 hours for most ledgers. Use
+  /// `resolveTransfer` afterwards, or if the transfer must not be executed any more.
+  ///
+  /// Traps if the handler is frozen. See `allowRetries` for the condition. The application must
+  /// restrict this function to its administrators.
+  public func retryTransfer(
+    self : TokenHandler,
+    id : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* RetryResponse {
+    requireNotFrozen(self);
+    let ret = await* self.retry(id, ctx);
     ignore ctx.assertInvariant();
     ret;
   };

@@ -2,10 +2,9 @@ import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Order "mo:core/Order";
 import Principal "mo:core/Principal";
-import Set "mo:core/Set";
 import List "mo:core/pure/List";
 
-import { Data } "internal/Data";
+import Transfer "internal/Transfer";
 import Types "internal/types";
 
 /// Migration of older stable data to the current `TokenHandler` record.
@@ -72,12 +71,31 @@ module {
     allowanceManager : { totalCredited : Nat };
   };
 
+  /// Registry of users in the development versions before 0.1.0. The fields have the same meaning
+  /// as in `Data`. `lookupCount_` was not used, `size_` and `deposits_count` are the sizes of the
+  /// maps.
+  type DataV2 = {
+    var tree : Map.Map<Principal, Value>;
+    var depositsTree : Map.Map<(deposit : Nat, key : Principal), Value>;
+    var handlerPool : Int;
+    var lookupCount_ : Nat;
+    var size_ : Nat;
+    var locks_ : Nat;
+    var credit_sum : Nat;
+    var deposits_count : Nat;
+    var deposit_sum : Nat;
+    unusable_deposit : {
+      var correct : Bool;
+      var sum : Nat;
+    };
+  };
+
   /// The `TokenHandler` record of the development versions before 0.1.0 (commits 04fedae to
   /// 864b4c6). It does not store transfers with an unknown outcome. The fields have the same
   /// meaning as in `Types.TokenHandler`.
   public type StableDataV2 = {
     ownPrincipal : Principal;
-    data : Data.Data<Principal>;
+    data : DataV2;
     depositManager : {
       var paused : Bool;
       var totalConsolidated : Nat;
@@ -124,31 +142,36 @@ module {
     map;
   };
 
-  /// The users that are locked in the old data. No call can be in flight during an upgrade, hence
-  /// nothing else would unlock them. Either the outcome of a consolidation is unknown, or a
-  /// notification trapped.
-  func unresolvedConsolidations(tree : Map.Map<Principal, Value>) : Set.Set<Principal> {
-    let res = Set.empty<Principal>();
-    for ((p, v) in tree.entries()) if (v.lock) res.add(p);
-    res;
-  };
-
-  /// The old data contains only the sum of the locked withdrawals. It becomes one withdrawal from
-  /// the pool with id 0. If it is settled as not executed then the administrator can give the
-  /// credit to its owner with `creditUser`.
-  func unresolvedWithdrawals(
-    locked : Nat,
-    ownPrincipal : Principal,
-  ) : Map.Map<Nat, Types.Withdrawal> {
-    let res = Map.empty<Nat, Types.Withdrawal>();
-    if (locked > 0) res.add(0, {
+  /// The transfers of the old data whose outcome is not known. No call can be in flight during an
+  /// upgrade, hence nothing else would settle them. They cannot be sent to the ledger again.
+  ///
+  /// - The old data contains only the sum of the locked withdrawals. It becomes one withdrawal from
+  ///   the pool. If it is settled as not executed then the administrator can give the credit to its
+  ///   owner with `creditUser`.
+  /// - Each locked user becomes a consolidation. Either its outcome is unknown, or a notification
+  ///   trapped. The old data does not contain the fee of the request. We take the ledger fee at the
+  ///   time of the migration. If the fee has changed in between then the handler credit is wrong by
+  ///   the difference.
+  func unresolvedTransfers(old : StableDataV2) : Transfer.Transfers {
+    let res = Transfer.new();
+    let fee = old.ledger.fee;
+    func add(kind : Types.TransferKind) {
+      let (id, transfer) = res.create(kind, fee);
+      res.unresolved.add(id, { transfer with createdAt = null });
+    };
+    let locked = old.withdrawalManager.lockedFunds;
+    if (locked > 0) add(#withdrawal {
       p = null;
       to = {
-        owner = ownPrincipal;
+        owner = old.ownPrincipal;
         subaccount = null;
       };
       creditAmount = locked;
       withdrawn = locked;
+    });
+    for ((p, v) in old.data.tree.entries()) if (v.lock) add(#consolidation {
+      p;
+      deposit = v.deposit;
     });
     res;
   };
@@ -217,13 +240,20 @@ module {
   /// do not use `old` afterwards. A frozen handler stays frozen.
   public func migrateStableDataV2(old : StableDataV2) : Types.TokenHandler = {
     ownPrincipal = old.ownPrincipal;
-    data = old.data;
+    data = {
+      var tree = old.data.tree;
+      var depositsTree = old.data.depositsTree;
+      var handlerPool = old.data.handlerPool;
+      var locks_ = old.data.locks_;
+      var credit_sum = old.data.credit_sum;
+      var deposit_sum = old.data.deposit_sum;
+      unusable_deposit = old.data.unusable_deposit;
+    };
     depositManager = {
       var paused = old.depositManager.paused;
       var totalConsolidated = old.depositManager.totalConsolidated;
       var totalCredited = old.depositManager.totalCredited;
       var underwayFunds = old.depositManager.underwayFunds;
-      unresolved = unresolvedConsolidations(old.data.tree);
     };
     creditManager = old.creditManager;
     feeManager = old.feeManager;
@@ -234,14 +264,11 @@ module {
     withdrawalManager = {
       var totalWithdrawn = old.withdrawalManager.totalWithdrawn;
       var lockedFunds = old.withdrawalManager.lockedFunds;
-      var nextId = 1;
-      unresolved = unresolvedWithdrawals(old.withdrawalManager.lockedFunds, old.ownPrincipal);
     };
     allowanceManager = {
       var totalCredited = old.allowanceManager.totalCredited;
-      var nextId = 0;
-      unresolved = Map.empty<Nat, Types.AllowanceDeposit>();
     };
+    transfers = unresolvedTransfers(old);
     var triggerOnNotifications = old.triggerOnNotifications;
     var isFrozen_ = old.isFrozen_;
   };

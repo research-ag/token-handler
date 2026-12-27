@@ -10,9 +10,8 @@ import ICRC1 "icrc1-api";
 /// Higher level code can make calls to `async*` functions that are guaranteed to never throw.
 ///
 /// The module also tries to simplify making the calls.
-/// It reduces generality by not allowing `memo` and `created_at_time` to be set.
-/// They are always set to `null`.
-/// The `fee` argument is always required and passed on to the ledger.
+/// It reduces generality: `fee`, `memo` and `created_at_time` are always required and passed on to
+/// the ledger. The last two are the `Transfer.Tag`.
 ///
 /// Errors returned by the ledger are passed on unchanged. If the call itself fails then
 /// `Transfer.classify` decides whether the ledger can have executed the transfer. This module does
@@ -59,14 +58,15 @@ module {
     to : ICRC1.Account,
     amount : Nat,
     fee : Nat,
+    tag : Transfer.Tag,
   ) : async* TransferResult {
     let args = {
       from_subaccount;
       to;
       amount;
       fee = ?fee;
-      memo = null;
-      created_at_time = null;
+      memo = tag.memo;
+      created_at_time = tag.created_at_time;
     };
     try {
       switch (await api.transfer(args)) {
@@ -87,6 +87,7 @@ module {
     amount : Nat,
     spender : ?ICRC1.Subaccount,
     fee : Nat,
+    tag : Transfer.Tag,
   ) : async* TransferFromResult {
     let args = {
       spender_subaccount = spender;
@@ -94,8 +95,8 @@ module {
       to;
       amount;
       fee = ?fee;
-      memo = null;
-      created_at_time = null;
+      memo = tag.memo;
+      created_at_time = tag.created_at_time;
     };
     try {
       switch (await api.transfer_from(args)) {

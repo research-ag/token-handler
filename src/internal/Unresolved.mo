@@ -1,0 +1,159 @@
+import Map "mo:core/Map";
+import Nat "mo:core/Nat";
+import { type Result } "mo:core/Types";
+
+import AllowanceManager "AllowanceManager";
+import DepositManager "DepositManager";
+import Transfer "Transfer";
+import WithdrawalManager "WithdrawalManager";
+import ICRC1 "icrc1-api";
+import Types "types";
+
+/// Settles transfers whose outcome is unknown: by the decision of an administrator, or by sending
+/// the same request to the ledger again.
+module {
+  /// Reasons why `retry` did not settle a transfer.
+  public type RetryError = {
+    /// The application has not allowed retries, see `allowRetries`. Nothing was sent.
+    #RetriesNotAllowed;
+    /// There is no unresolved transfer with this id. It is in flight, settled or never existed.
+    #NotFound;
+    /// The transfer comes from migrated data, its request is not known. Nothing was sent.
+    #NotRepeatable;
+    /// The outcome is still unknown. The value is the answer of the ledger or the error of the
+    /// call. The transfer stays unresolved.
+    #StillUnknown : Text;
+  };
+
+  /// Response of `retry`. The value is the transaction index.
+  public type RetryResponse = Result<Nat, RetryError>;
+
+  /// Bookkeeping for a transfer with a known outcome. Must not trap.
+  func book(self : Types.TokenHandler, transfer : Types.Transfer, executed : Bool) {
+    switch (transfer.kind) {
+      case (#withdrawal w) self.withdrawalManager.book(
+        self.data,
+        self.creditManager,
+        w,
+        executed,
+      );
+      case (#consolidation c) self.depositManager.book(
+        self.ledger,
+        self.data,
+        self.feeManager,
+        c,
+        transfer.fee,
+        executed,
+      );
+      case (#allowanceDeposit d) self.allowanceManager.book(self.data, d, executed);
+    };
+  };
+
+  /// Logs the end of a transfer.
+  func log(transfer : Types.Transfer, executed : Bool, ctx : Types.TokenHandlerContext) {
+    switch (transfer.kind) {
+      case (#withdrawal w) WithdrawalManager.log(w, executed, ctx);
+      case (#consolidation c) DepositManager.log(
+        c,
+        transfer.fee,
+        executed,
+        ctx,
+      );
+      case (#allowanceDeposit d) AllowanceManager.log(d, executed, ctx);
+    };
+  };
+
+  /// Settles a transfer after an administrator looked it up on the ledger. Returns false if `id` is
+  /// not unresolved, i.e. if the transfer is still in flight or was already settled. Returns false
+  /// also for a consolidation that cannot have been executed because the deposit is smaller than
+  /// the fee. This happens only with migrated data.
+  public func resolve(
+    self : Types.TokenHandler,
+    id : Nat,
+    executed : Bool,
+    ctx : Types.TokenHandlerContext,
+  ) : Bool {
+    let ?transfer = self.transfers.unresolved.get(id) else return false;
+    switch (transfer.kind) {
+      case (#consolidation { deposit }) if (executed and transfer.fee > deposit) return false;
+      case _ {};
+    };
+    self.transfers.unresolved.remove(id);
+    book(self, transfer, executed);
+    log(transfer, executed, ctx);
+    true;
+  };
+
+  /// Sends the request of an unresolved transfer to the ledger again.
+  ///
+  /// Only two answers settle the transfer: the ledger has executed it now, or it reports a
+  /// duplicate, so it executed the earlier request. All other answers prove nothing. Ledgers check
+  /// the fee or the balance before they look for duplicates, hence they can refuse the request with
+  /// another error although they have executed the earlier one.
+  ///
+  /// During the call the transfer is in flight: it is not in `unresolved`, so it cannot be settled
+  /// or sent a second time.
+  public func retry(
+    self : Types.TokenHandler,
+    id : Nat,
+    ctx : Types.TokenHandlerContext,
+  ) : async* RetryResponse {
+    if (not self.transfers.retriesAllowed) return #err(#RetriesNotAllowed);
+    let ?transfer = self.transfers.unresolved.get(id) else return #err(#NotFound);
+    if (transfer.createdAt == null) return #err(#NotRepeatable);
+    self.transfers.unresolved.remove(id);
+
+    await* self.transfers.run<ICRC1.TransferFromError, RetryResponse>(
+      id,
+      transfer,
+      true,
+      func(tag) : async* Transfer.Outcome<ICRC1.TransferFromError> {
+        // the errors of `icrc1_transfer` are a subset of the errors of `icrc2_transfer_from`
+        let outcome : Transfer.Outcome<ICRC1.TransferFromError> = switch (transfer.kind) {
+          case (#withdrawal w) await* WithdrawalManager.send(
+            w,
+            transfer.fee,
+            tag,
+            ctx,
+          );
+          case (#consolidation c) await* DepositManager.send(
+            c,
+            transfer.fee,
+            tag,
+            ctx,
+          );
+          case (#allowanceDeposit d) await* AllowanceManager.draw(
+            d,
+            transfer.fee,
+            tag,
+            ctx,
+          );
+        };
+        switch outcome {
+          case (#refused(#Duplicate { duplicate_of })) #executed duplicate_of;
+          case _ outcome;
+        };
+      },
+      func(outcome) = book(self, transfer, outcome == #executed),
+      func(outcome) : async* RetryResponse {
+        let text = switch outcome {
+          case (#executed txid) {
+            log(transfer, true, ctx);
+            return #ok txid;
+          };
+          case (#refused error) debug_show error;
+          case (#notCalled) "the ledger could not be called";
+          case (#unknown message) message;
+        };
+        ctx.log(
+          Types.noUser(),
+          #error("Outcome still unknown after a retry: " # debug_show {
+            id;
+            message = text;
+          }),
+        );
+        #err(#StillUnknown text);
+      },
+    );
+  };
+};

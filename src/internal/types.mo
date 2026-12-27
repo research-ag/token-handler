@@ -1,6 +1,5 @@
 import Map "mo:core/Map";
 import Principal "mo:core/Principal";
-import Set "mo:core/Set";
 
 import { Data } "Data";
 import ICRC1 "icrc1-api";
@@ -26,6 +25,8 @@ module {
     withdrawalManager : WithdrawalManager;
     /// State of the deposits via allowance.
     allowanceManager : AllowanceManager;
+    /// Transfers whose outcome is unknown.
+    transfers : Transfers;
     /// True if each new deposit schedules a consolidation.
     var triggerOnNotifications : Bool;
     /// True after an error in the books was found. Most functions then trap, see `isFrozen`.
@@ -55,17 +56,45 @@ module {
     var feeLock : Bool;
   };
 
+  /// Transfers of all kinds whose outcome is unknown.
+  public type Transfers = {
+    /// Id of the next transfer. All kinds share the ids.
+    var nextId : Nat;
+    /// Transfers whose outcome is unknown, by id. A transfer that is in flight is not in the map.
+    unresolved : Map.Map<Nat, Transfer>;
+    /// True if the ledger detects duplicates, see `allowRetries`.
+    var retriesAllowed : Bool;
+  };
+
+  /// A transfer. It contains everything that the request to the ledger is made of, so that exactly
+  /// the same request can be sent again. It is only stored if its outcome is unknown.
+  public type Transfer = {
+    /// The purpose of the transfer.
+    kind : TransferKind;
+    /// The ledger fee in the request.
+    fee : Nat;
+    /// `created_at_time` in the request. It is null for transfers from migrated data. They cannot
+    /// be sent again.
+    createdAt : ?Nat64;
+  };
+
+  /// The purpose of a transfer, with the data that its bookkeeping needs.
+  public type TransferKind = {
+    /// From the main account to a user.
+    #withdrawal : Withdrawal;
+    /// From a deposit account to the main account.
+    #consolidation : Consolidation;
+    /// From an external account to the main account.
+    #allowanceDeposit : AllowanceDeposit;
+  };
+
   /// State of the deposits via allowance.
   public type AllowanceManager = {
     /// Sum of all amounts that arrived in the main account: credits plus surcharges.
     var totalCredited : Nat;
-    /// Id of the next allowance deposit.
-    var nextId : Nat;
-    /// Allowance deposits whose outcome is unknown, by id. They are not part of the books yet.
-    unresolved : Map.Map<Nat, AllowanceDeposit>;
   };
 
-  /// A deposit via allowance. It is only stored if its outcome is unknown.
+  /// A deposit via allowance. As long as its outcome is unknown it is not part of the books.
   public type AllowanceDeposit = {
     /// The user who gets the credit.
     p : Principal;
@@ -101,8 +130,14 @@ module {
     var totalCredited : Nat;
     /// Sum of the deposits with a consolidation that is in flight or has an unknown outcome.
     var underwayFunds : Nat;
-    /// Users with a consolidation whose outcome is unknown.
-    unresolved : Set.Set<Principal>;
+  };
+
+  /// A transfer of a deposit to the main account. The user is locked until it is settled.
+  public type Consolidation = {
+    /// The user of the deposit account.
+    p : Principal;
+    /// The amount that leaves the deposit account, including the ledger fee.
+    deposit : Nat;
   };
 
   /// Events of deposits by transfer.
@@ -160,13 +195,9 @@ module {
     var totalWithdrawn : Nat;
     /// Credit that is reserved for withdrawals that are in flight or have an unknown outcome.
     var lockedFunds : Nat;
-    /// Id of the next withdrawal.
-    var nextId : Nat;
-    /// Withdrawals whose outcome is unknown, by id. Their amounts are part of `lockedFunds`.
-    unresolved : Map.Map<Nat, Withdrawal>;
   };
 
-  /// A withdrawal. It is only stored if its outcome is unknown.
+  /// A withdrawal. As long as its outcome is unknown `creditAmount` is part of `lockedFunds`.
   public type Withdrawal = {
     /// The user whose credit was used, null for a withdrawal from the pool.
     p : ?Principal;

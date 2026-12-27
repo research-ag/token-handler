@@ -1,5 +1,6 @@
 import ICRC84 "mo:icrc-84";
 
+import Transfer "Transfer";
 import ICRC1Agent "icrc1-agent";
 import ICRC1 "icrc1-api";
 import Types "types";
@@ -101,13 +102,14 @@ module {
   // The three functions below only make the ledger call. They do not touch any state and do not
   // call back into the application. They must run inside a self-call which also does the
   // bookkeeping, see the callers in the managers. `fee` is passed explicitly because the tracked
-  // fee can change before the self-call runs. They never throw.
+  // fee can change before the self-call runs. `tag` identifies the transfer. They never throw.
 
   /// Consolidate funds into the main account. `amount - fee` is received.
   public func consolidate(
     p : Principal,
     amount : Nat,
     fee : Nat,
+    tag : Transfer.Tag,
     ctx : Types.TokenHandlerContext,
   ) : async* TransferResult {
     await* ICRC1Agent.transfer(
@@ -119,6 +121,7 @@ module {
       },
       amount - fee,
       fee,
+      tag,
     );
   };
 
@@ -127,6 +130,7 @@ module {
     to : ICRC1.Account,
     amount : Nat,
     fee : Nat,
+    tag : Transfer.Tag,
     ctx : Types.TokenHandlerContext,
   ) : async* TransferResult {
     await* ICRC1Agent.transfer(
@@ -135,6 +139,7 @@ module {
       to,
       amount - fee,
       fee,
+      tag,
     );
   };
 
@@ -144,6 +149,7 @@ module {
     from : ICRC1.Account,
     amount : Nat,
     fee : Nat,
+    tag : Transfer.Tag,
     ctx : Types.TokenHandlerContext,
   ) : async* DrawResult {
     await* ICRC1Agent.transfer_from(
@@ -156,6 +162,7 @@ module {
       amount - fee,
       ?ICRC84.toSubaccount(p),
       fee,
+      tag,
     );
   };
 };

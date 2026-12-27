@@ -52,12 +52,18 @@ var poolWithdrawals = 0;
 var consolidations = 0;
 /// Refusals because of a wrong fee.
 var badFees = 0;
-/// Withdrawals settled by `resolveAll`.
+/// Withdrawals with an unknown outcome that were settled.
 var settledWithdrawals = 0;
-/// Consolidations settled by `resolveAll`.
+/// Consolidations with an unknown outcome that were settled.
 var settledConsolidations = 0;
-/// Deposits via allowance settled by `resolveAll`.
+/// Deposits via allowance with an unknown outcome that were settled.
 var settledDraws = 0;
+/// Retries that have executed the transfer.
+var retriesExecuted = 0;
+/// Retries that the ledger recognized as duplicates.
+var retriesDuplicate = 0;
+/// Retries after which the outcome is still unknown.
+var retriesUnknown = 0;
 
 for (round in Nat.range(0, 150)) {
   seed := round * 7919 + 1;
@@ -70,6 +76,7 @@ for (round in Nat.range(0, 150)) {
   } = Util.createHandler(ledger, random(2) == 0);
   ledger.mint(source, 100_000_000);
   ignore await* handler.fetchFee(ctx);
+  handler.allowRetries(true);
   let #ok _ = await* handler.depositFromAllowance(
     whale,
     source,
@@ -84,29 +91,56 @@ for (round in Nat.range(0, 150)) {
   var thrown = 0;
   var settled = 0;
 
-  /// What an administrator does: settles all transfers with an unknown outcome.
-  /// It is right at any time, also while other transfers are in flight.
-  func resolveAll() {
-    for ((id, _) in handler.unresolvedWithdrawals().values()) {
-      if (
-        not handler.resolveWithdrawal(id, ledger.executeLost, ctx)
-      ) Runtime.trap("withdrawal not settled");
+  /// Counts a settled transfer. Consolidations never throw.
+  func countSettled(kind : TokenHandler.TransferKind) = switch kind {
+    case (#withdrawal _) {
       settled += 1;
       settledWithdrawals += 1;
     };
-    for ((p, _) in handler.unresolvedConsolidations().values()) {
-      let executed = if (ledger.executeLost) ledger.latestFee(ledger.dep(p)) else null;
-      if (
-        not handler.resolveConsolidation(p, executed, ctx)
-      ) Runtime.trap("consolidation not settled");
-      settledConsolidations += 1;
-    };
-    for ((id, _) in handler.unresolvedAllowanceDeposits().values()) {
-      if (
-        not handler.resolveAllowanceDeposit(id, ledger.executeLost, ctx)
-      ) Runtime.trap("allowance deposit not settled");
+    case (#allowanceDeposit _) {
       settled += 1;
       settledDraws += 1;
+    };
+    case (#consolidation _) settledConsolidations += 1;
+  };
+
+  /// What an administrator does: settles all transfers with an unknown outcome.
+  /// It is right at any time, also while other transfers are in flight.
+  func resolveAll() {
+    for ((id, { kind }) in handler.unresolvedTransfers().values()) {
+      if (
+        not handler.resolveTransfer(id, ledger.executeLost, ctx)
+      ) Runtime.trap("transfer not settled");
+      countSettled(kind);
+    };
+  };
+
+  /// Sends all transfers with an unknown outcome again. The ledger can lose the answer again, or
+  /// refuse the request because its fee has changed.
+  func retryAll() : async* () {
+    for ((id, transfer) in handler.unresolvedTransfers().values()) {
+      switch (await* handler.retryTransfer(id, ctx)) {
+        case (#ok _) {
+          countSettled(transfer.kind);
+          // The first request was executed if and only if `executeLost` is set.
+          if (ledger.executeLost) retriesDuplicate += 1 else {
+            retriesExecuted += 1;
+            switch (transfer.kind) {
+              case (#withdrawal {
+                to;
+                withdrawn;
+              }) if (
+                to == destination
+              ) received += withdrawn - transfer.fee;
+              case _ {};
+            };
+          };
+        };
+        case (#err(#StillUnknown _)) retriesUnknown += 1;
+        // was settled or sent again by another call in the meantime
+        case (#err(#NotFound)) {};
+        case (#err e) Runtime.trap(debug_show e);
+      };
     };
   };
 
@@ -203,11 +237,16 @@ for (round in Nat.range(0, 150)) {
         };
       };
       if (random(3) == 0) await async {};
-      if (random(3) == 0) resolveAll();
+      switch (random(6)) {
+        case 0 resolveAll();
+        case (1 or 2 or 3) calls.add(async { await* retryAll() });
+        case _ {};
+      };
     };
     // a call throws only if the outcome of its transfer is unknown
     for (c in calls.values()) try await c catch _ thrown += 1;
     await* Util.settle();
+    if (random(2) == 0) await* retryAll();
     resolveAll();
     assert settled == thrown;
 
@@ -252,6 +291,9 @@ let counts = {
   settledWithdrawals;
   settledConsolidations;
   settledDraws;
+  retriesExecuted;
+  retriesDuplicate;
+  retriesUnknown;
 };
 if (
   operations < 10_000
@@ -264,6 +306,9 @@ if (
     or settledWithdrawals < 50
     or settledConsolidations < 50
     or settledDraws < 50
+    or retriesExecuted < 30
+    or retriesDuplicate < 30
+    or retriesUnknown < 30
 ) {
   Runtime.trap("not enough activity: " # debug_show counts);
 };

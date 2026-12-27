@@ -52,11 +52,9 @@ module {
       // outside.
       let empty = self.value.lock == false and self.value.credit == 0 and self.value.deposit == 0;
       if (self.inside and empty) {
-        self.state.size_ -= 1;
         self.inside := false;
         self.state.tree.remove(compare, self.key_);
       } else if (not self.inside and not empty) {
-        self.state.size_ += 1;
         self.inside := true;
         self.state.tree.add(compare, self.key_, self.value);
       };
@@ -118,7 +116,6 @@ module {
       // the value changes.
       if (self.value.deposit != 0) {
         self.state.depositsTree.remove(depositsCompare(compare), (self.value.deposit, self.key_));
-        self.state.deposits_count -= 1;
       };
       self.state.deposit_sum -= self.value.deposit;
 
@@ -126,7 +123,6 @@ module {
 
       self.state.deposit_sum += self.value.deposit;
       if (self.value.deposit != 0) {
-        self.state.deposits_count += 1;
         self.state.depositsTree.add(
           depositsCompare(compare),
           (self.value.deposit, self.key_),
@@ -152,16 +148,10 @@ module {
       var depositsTree : Map.Map<(deposit : Nat, key : K), Value>;
       /// The handler credit: surcharges minus corrections of fees. It can be negative.
       var handlerPool : Int;
-      /// Not used any more. It stays because removing it would change the stable data.
-      var lookupCount_ : Nat;
-      /// Number of keys in `tree`.
-      var size_ : Nat;
       /// Number of locked keys.
       var locks_ : Nat;
       /// Sum of all credits.
       var credit_sum : Nat;
-      /// Number of keys in `depositsTree`.
-      var deposits_count : Nat;
       /// Sum of all deposits.
       var deposit_sum : Nat;
       /// Deposits that are too small to consolidate, see `updateUnusableDeposit`.
@@ -178,11 +168,8 @@ module {
       var tree = Map.empty<K, Value>();
       var depositsTree = Map.empty<(deposit : Nat, key : K), Value>();
       var handlerPool = 0;
-      var lookupCount_ = 0;
-      var size_ = 0;
       var locks_ = 0;
       var credit_sum = 0;
-      var deposits_count = 0;
       var deposit_sum = 0;
       unusable_deposit = {
         var correct = true;
@@ -245,7 +232,7 @@ module {
     };
 
     /// Returns the number of keys in the registry.
-    public func size<K>(self : Data<K>) : Nat = self.size_;
+    public func size<K>(self : Data<K>) : Nat = self.tree.size();
 
     /// Returns the number of locked keys.
     public func locks<K>(self : Data<K>) : Nat = self.locks_;
@@ -254,7 +241,7 @@ module {
     public func creditSum<K>(self : Data<K>) : Nat = self.credit_sum;
 
     /// Returns the number of keys with a deposit.
-    public func depositsCount<K>(self : Data<K>) : Nat = self.deposits_count;
+    public func depositsCount<K>(self : Data<K>) : Nat = self.depositsTree.size();
 
     /// Returns the sum of all tracked deposits.
     public func depositSum<K>(self : Data<K>) : Nat = self.deposit_sum;

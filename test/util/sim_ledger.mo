@@ -2,6 +2,7 @@ import Blob "mo:core/Blob";
 import Error "mo:core/Error";
 import Map "mo:core/Map";
 import Principal "mo:core/Principal";
+import Set "mo:core/Set";
 import Text "mo:core/Text";
 import VarArray "mo:core/VarArray";
 import ICRC84 "mo:icrc-84";
@@ -12,6 +13,8 @@ import ICRC1 "../../src/internal/icrc1-api";
 module {
   /// Ledger with real balances. Its only caller is the canister `own`.
   /// `transfer_from` applies the rule of the DFINITY ledger: from == spender needs no allowance.
+  /// Requests with a `created_at_time` are executed only once. The order of the checks is also the
+  /// one of the DFINITY ledger: fee, duplicate, balance.
   public class Sim(own : Principal, initialFee : Nat) = self {
     /// The current fee.
     public var feeNow = initialFee;
@@ -23,8 +26,10 @@ module {
     public var executeLost = false;
     /// See `receivedLost`.
     let lost = Map.empty<Blob, Nat>();
-    /// See `latestFee`.
-    let fees = Map.empty<Blob, Nat>();
+    /// The executed requests that have a `created_at_time`.
+    let executed = Set.empty<Text>();
+    /// Number of requests that were refused as duplicates.
+    public var duplicates = 0;
     /// Transfers to this account are burns, their fee is 0.
     public let minting : ICRC1.Account = {
       owner = Principal.fromBlob("mint");
@@ -61,26 +66,41 @@ module {
       owner = own;
       subaccount = null;
     };
+    /// The errors that this ledger returns.
+    type Error_ = {
+      #BadFee : { expected_fee : Nat };
+      #InsufficientFunds : { balance : Nat };
+      #Duplicate : { duplicate_of : Nat };
+    };
     /// Executes a transfer. `from` pays `n` plus the fee. A fee `f` that is not null must be right.
+    /// `request` identifies the request, null if duplicates shall not be detected.
     func move(
       from : ICRC1.Account,
       to : ICRC1.Account,
       n : Nat,
       f : ?Nat,
+      request : ?Text,
     ) : {
       #Ok : Nat;
-      #Err : {
-        #BadFee : { expected_fee : Nat };
-        #InsufficientFunds : { balance : Nat };
-      };
+      #Err : Error_;
     } {
       let feeNow = if (k(to) == k(minting)) 0 else self.feeNow;
       if (f != ?feeNow and f != null) return #Err(#BadFee { expected_fee = feeNow });
+      switch request {
+        case (?r) if (executed.contains(r)) {
+          duplicates += 1;
+          return #Err(#Duplicate { duplicate_of = 7 });
+        };
+        case null {};
+      };
       let b = get(from);
       if (b < n + feeNow) return #Err(#InsufficientFunds { balance = b });
       set(from, b - n - feeNow);
       mint(to, n);
-      fees.add(k(from), feeNow);
+      switch request {
+        case (?r) executed.add(r);
+        case null {};
+      };
       #Ok 7;
     };
     /// The same as `move`. Returns null if the answer is lost, then `executeLost` decides whether
@@ -90,12 +110,10 @@ module {
       to : ICRC1.Account,
       n : Nat,
       f : ?Nat,
+      request : ?Text,
     ) : ?{
       #Ok : Nat;
-      #Err : {
-        #BadFee : { expected_fee : Nat };
-        #InsufficientFunds : { balance : Nat };
-      };
+      #Err : Error_;
     } {
       let isLost = loseAnswer();
       if (isLost and not executeLost) return null;
@@ -104,6 +122,7 @@ module {
         to,
         n,
         f,
+        request,
       );
       switch res {
         case (#Ok _) if (isLost) {
@@ -114,8 +133,6 @@ module {
       };
       ?res;
     };
-    /// Fee of the latest transfer from an account.
-    public func latestFee(a : ICRC1.Account) : ?Nat = fees.get(k(a));
     /// Sum of all amounts that an account received by transfers with a lost answer.
     public func receivedLost(a : ICRC1.Account) : Nat = switch (lost.get(k(a))) {
       case (?x) x;
@@ -135,6 +152,7 @@ module {
         a.to,
         a.amount,
         a.fee,
+        if (a.created_at_time == null) null else ?debug_show a,
       ) else throw Error.reject("answer lost");
       res;
     };
@@ -149,6 +167,7 @@ module {
         a.to,
         a.amount,
         a.fee,
+        if (a.created_at_time == null) null else ?debug_show a,
       ) else throw Error.reject("answer lost");
       res;
     };
