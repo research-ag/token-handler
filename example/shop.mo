@@ -38,6 +38,10 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     triggerOnNotifications = true;
   });
 
+  // The ICP ledger detects duplicates, so it is safe to send a transfer again. Remove this line if
+  // you use a ledger that does not, see `allowRetries`.
+  handler.allowRetries(true);
+
   /// Connects the handler with the ledger. It contains functions, so it is created again after each
   /// upgrade.
   transient let ctx = TokenHandlerContext.new(
@@ -146,7 +150,7 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
 
   // `#err` means that no tokens were moved and the credit was returned. If the outcome of the
   // transfer is unknown then the handler throws. Do not catch that error to refund the user, the
-  // tokens may have been sent. The owner settles it with `resolveWithdrawal`.
+  // tokens may have been sent. The owner settles it with `retryTransfer` or `resolveTransfer`.
 
   /// Withdraws credit of the caller. Returns the amount that has arrived at `to`.
   public shared ({ caller }) func withdraw(to : Account, amount : Nat) : async Nat {
@@ -185,47 +189,31 @@ shared ({ caller = deployer }) actor class Shop(ledger : Principal, price : Nat)
     revenue : Nat;
     frozen : Bool;
     errors : [(Time.Time, Principal, Text)];
-    unresolved : {
-      withdrawals : [(id : Nat, TokenHandler.Withdrawal)];
-      consolidations : [(user : Principal, deposit : Nat)];
-      allowanceDeposits : [(id : Nat, TokenHandler.AllowanceDeposit)];
-    };
+    unresolved : [(id : Nat, TokenHandler.Transfer)];
   } {
     checkOwner(caller);
     {
       revenue = handler.poolCredit();
       frozen = handler.isFrozen();
       errors = errors.toArray();
-      unresolved = {
-        withdrawals = handler.unresolvedWithdrawals();
-        consolidations = handler.unresolvedConsolidations();
-        allowanceDeposits = handler.unresolvedAllowanceDeposits();
-      };
+      unresolved = handler.unresolvedTransfers();
     };
   };
 
-  /// Settles a consolidation with an unknown outcome, see "Unknown outcomes" in the README of the
-  /// package. `executed` is the fee that was paid if the owner has found the transfer on the
-  /// ledger, and `null` if not.
-  public shared ({ caller }) func resolveConsolidation(
-    user : Principal,
-    executed : ?Nat,
-  ) : async Bool {
+  /// Sends a transfer with an unknown outcome again. This is safe: if the ledger has executed it
+  /// before then it does not execute it a second time. It works for 24 hours. `id` is in
+  /// `unresolved` of `status`.
+  public shared ({ caller }) func retryTransfer(id : Nat) : async TokenHandler.RetryResponse {
     checkOwner(caller);
-    handler.resolveConsolidation(user, executed, ctx);
+    await* handler.retryTransfer(id, ctx);
   };
 
-  /// Settles a withdrawal with an unknown outcome. `id` is in `unresolved` of `status`.
-  public shared ({ caller }) func resolveWithdrawal(id : Nat, executed : Bool) : async Bool {
+  /// Settles a transfer with an unknown outcome without the ledger. The owner has to look it up
+  /// there before, see "Unknown outcomes" in the README of the package. `executed` tells whether it
+  /// was found.
+  public shared ({ caller }) func resolveTransfer(id : Nat, executed : Bool) : async Bool {
     checkOwner(caller);
-    handler.resolveWithdrawal(id, executed, ctx);
-  };
-
-  /// Settles a deposit from an allowance with an unknown outcome. `id` is in `unresolved` of
-  /// `status`.
-  public shared ({ caller }) func resolveAllowanceDeposit(id : Nat, executed : Bool) : async Bool {
-    checkOwner(caller);
-    handler.resolveAllowanceDeposit(id, executed, ctx);
+    handler.resolveTransfer(id, executed, ctx);
   };
 
   /// Returns `false` if the books still do not match.

@@ -1,5 +1,4 @@
 import Error "mo:core/Error";
-import Int "mo:core/Int";
 import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Nat64 "mo:core/Nat64";

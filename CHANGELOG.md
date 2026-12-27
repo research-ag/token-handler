@@ -7,7 +7,10 @@
 - Require moc 2.2.0, which fixes `finally` clauses that did not run
 - Each transfer runs in its own self-call together with its bookkeeping. A trap in later code cannot undo it
 - Withdrawals and allowance deposits throw if the outcome of the transfer is unknown. The credit is not returned in this case
-- Store transfers with an unknown outcome. Add `unresolvedWithdrawals`, `unresolvedConsolidations` and `unresolvedAllowanceDeposits` to find them, `resolveWithdrawal`, `resolveConsolidation` and `resolveAllowanceDeposit` to settle each of them once
+- Store transfers with an unknown outcome. Add `unresolvedTransfers` to find them and `resolveTransfer` to settle each of them once
+- Add `retryTransfer`, which sends such a transfer again. It is off until the application calls `allowRetries`, because it is safe only with a ledger that detects duplicates
+- All transfers have a `created_at_time` and a unique memo, `token-handler:` followed by a number
+- Add the missing error `#TooOld` to the response of `depositFromAllowance`
 - Add `unfreeze`
 - Do not accept accounts of the service as source of an allowance deposit, reject malformed subaccounts
 - User transfers do not change the tracked ledger fee directly, the fee is read from the ledger

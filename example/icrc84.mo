@@ -202,7 +202,7 @@ shared ({ caller = deployer }) actor class Example() = self {
     };
     // `#err` means that no tokens were moved and the credit was returned. If the outcome of the
     // transfer is unknown then this throws. Do not catch that error to refund the user, the tokens
-    // may have been sent. The admin settles it with `resolveWithdrawal`.
+    // may have been sent. The admin settles it with `retryTransfer` or `resolveTransfer`.
     switch (await* handler.withdrawFromCredit(
       caller,
       args.to,
@@ -241,55 +241,45 @@ shared ({ caller = deployer }) actor class Example() = self {
     Nat.range(from, to).map(func(i) = journal.at(i)).toArray();
   };
 
-  /// Transfers with an unknown outcome. The admin has to look them up on the ledger and settle
-  /// them.
-  public query ({ caller }) func unresolved(token : Token) : async {
-    withdrawals : [(id : Nat, TokenHandler.Withdrawal)];
-    consolidations : [(user : Principal, deposit : Nat)];
-    allowanceDeposits : [(id : Nat, TokenHandler.AllowanceDeposit)];
-  } {
+  /// Transfers with an unknown outcome. The admin has to settle them.
+  public query ({ caller }) func unresolved(
+    token : Token
+  ) : async [(id : Nat, TokenHandler.Transfer)] {
     checkAdmin(caller);
     let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
-    {
-      withdrawals = handler.unresolvedWithdrawals();
-      consolidations = handler.unresolvedConsolidations();
-      allowanceDeposits = handler.unresolvedAllowanceDeposits();
-    };
+    handler.unresolvedTransfers();
   };
 
-  /// Settles a consolidation with an unknown outcome, see "Unknown outcomes" in the README of the
-  /// package. `executed` is the fee that was paid if the admin has found the transfer on the
-  /// ledger, and `null` if not.
-  public shared ({ caller }) func resolveConsolidation(
+  /// Allows `retryTransfer` for a token. The admin must first make sure that its ledger detects
+  /// duplicates. Otherwise a retry can pay a second time.
+  public shared ({ caller }) func allowRetries(token : Token, allowed : Bool) : async () {
+    checkAdmin(caller);
+    let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
+    handler.allowRetries(allowed);
+  };
+
+  /// Sends a transfer with an unknown outcome again. If the ledger has executed it before then it
+  /// does not execute it a second time. `id` is in `unresolved`.
+  public shared ({ caller }) func retryTransfer(
     token : Token,
-    user : Principal,
-    executed : ?Nat,
-  ) : async Bool {
+    id : Nat,
+  ) : async TokenHandler.RetryResponse {
     checkAdmin(caller);
     let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
-    handler.resolveConsolidation(user, executed, context(token));
+    await* handler.retryTransfer(id, context(token));
   };
 
-  /// Settles a withdrawal with an unknown outcome. `id` is in `unresolved`.
-  public shared ({ caller }) func resolveWithdrawal(
+  /// Settles a transfer with an unknown outcome without the ledger. The admin has to look it up
+  /// there before, see "Unknown outcomes" in the README of the package. `executed` tells whether it
+  /// was found.
+  public shared ({ caller }) func resolveTransfer(
     token : Token,
     id : Nat,
     executed : Bool,
   ) : async Bool {
     checkAdmin(caller);
     let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
-    handler.resolveWithdrawal(id, executed, context(token));
-  };
-
-  /// Settles a deposit from an allowance with an unknown outcome. `id` is in `unresolved`.
-  public shared ({ caller }) func resolveAllowanceDeposit(
-    token : Token,
-    id : Nat,
-    executed : Bool,
-  ) : async Bool {
-    checkAdmin(caller);
-    let ?handler = handlers.get(token) else throw Error.reject("UnknownToken");
-    handler.resolveAllowanceDeposit(id, executed, context(token));
+    handler.resolveTransfer(id, executed, context(token));
   };
 
   /// Returns `false` if the books still do not match.

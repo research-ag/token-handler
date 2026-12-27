@@ -4,6 +4,7 @@ import Nat64 "mo:core/Nat64";
 import Order "mo:core/Order";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
+import Text "mo:core/Text";
 
 /// The part of an ICRC-1 and ICRC-2 ledger that the examples need. For tests only.
 actor class Ledger(initialFee : Nat) {
@@ -19,6 +20,8 @@ actor class Ledger(initialFee : Nat) {
   let allowances = Map.empty<(Account, Account), Nat>();
   /// The fee of each transfer.
   var fee = initialFee;
+  /// Block index of each request that has a `created_at_time`. It is executed only once.
+  let requests = Map.empty<Text, Nat>();
   /// Index of the latest block.
   var block = 0;
   /// See `failAfterNextTransfer`.
@@ -69,14 +72,24 @@ actor class Ledger(initialFee : Nat) {
     #BadFee : { expected_fee : Nat };
     /// The account has less than the amount plus the fee.
     #InsufficientFunds : { balance : Nat };
+    /// The same request was already executed.
+    #Duplicate : { duplicate_of : Nat };
   };
 
-  /// Executes a transfer. `from` pays `amount` plus the fee. Returns the block index.
+  /// Duplicates are detected only if the request has a `created_at_time`, see ICRC-1.
+  func requestId(created_at_time : ?Nat64, request : Text) : ?Text = switch created_at_time {
+    case (?_) ?request;
+    case null null;
+  };
+
+  /// Executes a transfer. `from` pays `amount` plus the fee. Returns the block index. `request`
+  /// identifies the request, null if duplicates shall not be detected.
   func move(
     from : Account,
     to : Account,
     amount : Nat,
     expectedFee : ?Nat,
+    request : ?Text,
   ) : {
     #Ok : Nat;
     #Err : TransferError;
@@ -85,11 +98,22 @@ actor class Ledger(initialFee : Nat) {
       case (?f) if (f != fee) return #Err(#BadFee { expected_fee = fee });
       case null {};
     };
+    switch request {
+      case (?r) switch (requests.get(r)) {
+        case (?duplicate_of) return #Err(#Duplicate { duplicate_of });
+        case null {};
+      };
+      case null {};
+    };
     let old = balance(from);
     if (old < amount + fee) return #Err(#InsufficientFunds { balance = old });
     balances.add(compare, from, old - amount - fee : Nat);
     balances.add(compare, to, balance(to) + amount);
     block += 1;
+    switch request {
+      case (?r) requests.add(r, block);
+      case null {};
+    };
     #Ok block;
   };
 
@@ -102,7 +126,7 @@ actor class Ledger(initialFee : Nat) {
   /// Always traps. An `await` of this function commits the state before the trap.
   func fail() : async () { Runtime.trap("failure after the transfer") };
 
-  /// See ICRC-1. Ignores `memo` and `created_at_time`.
+  /// See ICRC-1. There is no time window for duplicates.
   public shared ({ caller }) func icrc1_transfer(args : {
     from_subaccount : ?Blob;
     to : Account;
@@ -122,6 +146,7 @@ actor class Ledger(initialFee : Nat) {
       args.to,
       args.amount,
       args.fee,
+      requestId(args.created_at_time, debug_show (caller, args)),
     );
     if (failAfterTransfer) {
       failAfterTransfer := false;
@@ -166,12 +191,20 @@ actor class Ledger(initialFee : Nat) {
       case (?n) n;
       case null 0;
     };
-    if (allowance < args.amount + fee) return #Err(#InsufficientAllowance { allowance });
+    let request = requestId(args.created_at_time, debug_show (caller, args));
+    let isDuplicate = switch request {
+      case (?r) requests.containsKey(r);
+      case null false;
+    };
+    if (
+      not isDuplicate and allowance < args.amount + fee
+    ) return #Err(#InsufficientAllowance { allowance });
     let result = move(
       args.from,
       args.to,
       args.amount,
       args.fee,
+      request,
     );
     switch result {
       case (#Ok _) allowances.add(compare2, key, allowance - args.amount - fee : Nat);

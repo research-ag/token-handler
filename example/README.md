@@ -10,7 +10,7 @@ Both examples also show:
 - how the handler is stored, so that credits survive an upgrade
 - that the ledger fee is read before the first deposit
 - a timer that repeats failed consolidations
-- what happens if the outcome of a transfer is unknown, and how an administrator settles it
+- what happens if the outcome of a transfer is unknown, and how an administrator sends it again or settles it
 - why the anonymous principal must not have credit
 
 ## How the shop uses TokenHandler
@@ -129,6 +129,7 @@ icp identity delete owner
 - The deployer is the only administrator. Use your own access control.
 - `icrc84.mo` stores all events forever. Limit or archive them.
 - Every user can cause ledger calls, which cost cycles. Consider a rate limit or a minimum deposit.
+- `shop.mo` allows retries because the ICP ledger detects duplicates. Check this before you use another ledger.
 - Watch the `#error` events, and read "Unknown outcomes" and "Frozen handler" in the [README of the package](../README.md).
 
 In your own project, install the package with `mops add token-handler` instead of the path in [mops.toml](mops.toml).

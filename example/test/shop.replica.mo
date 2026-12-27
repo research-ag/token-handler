@@ -1,4 +1,5 @@
 import Principal "mo:core/Principal";
+import Runtime "mo:core/Runtime";
 
 import Shop "../shop";
 import Ledger "ledger";
@@ -92,37 +93,35 @@ actor Test {
     assert await* fails(func() : async* () { ignore await user.withdraw(400) });
     assert (await user.account()).credit == 0;
     assert (await shop.status()).errors.size() == 1;
-    let withdrawal = {
+    let unresolved = (await shop.status()).unresolved;
+    let (id, { kind }) = unresolved[0];
+    assert unresolved.size() == 1 and kind == #withdrawal {
       p = ?Principal.fromActor(user);
       to = wallet;
       creditAmount = 400;
       withdrawn = 400;
     };
-    let {
-      withdrawals;
-      consolidations;
-    } = (await shop.status()).unresolved;
-    let (id, _) = withdrawals[0];
-    assert withdrawals == [(id, withdrawal)] and consolidations == [];
-    assert await shop.resolveWithdrawal(id, true);
-    assert not (await shop.resolveWithdrawal(id, true)); // only once
+    assert await shop.resolveTransfer(id, true);
+    assert not (await shop.resolveTransfer(id, true)); // only once
     assert (await user.account()).credit == 0;
 
-    // The same for a deposit: the user gets the credit when the owner settles it.
+    // The same for a deposit. The owner sends it again: the ledger does not execute it a second
+    // time, and the user gets the credit.
     await user.approve(depositAccount, 510);
     await ledger.failAfterNextTransfer();
     assert await* fails(func() : async* () { ignore await user.deposit(500) });
     assert (await user.account()).credit == 0;
-    let { allowanceDeposits } = (await shop.status()).unresolved;
-    let (depositId, _) = allowanceDeposits[0];
-    assert allowanceDeposits == [(depositId, {
+    let (depositId, deposit) = (await shop.status()).unresolved[0];
+    assert deposit.kind == #allowanceDeposit {
       p = Principal.fromActor(user);
       source = wallet;
       creditAmount = 500;
       surcharge = 0;
-    })];
-    assert await shop.resolveAllowanceDeposit(depositId, true);
-    assert not (await shop.resolveAllowanceDeposit(depositId, true)); // only once
+    };
+    let balance = await ledger.icrc1_balance_of(wallet);
+    let #ok _ = await shop.retryTransfer(depositId) else Runtime.trap("retry");
+    assert (await shop.retryTransfer(depositId)) == #err(#NotFound); // only once
+    assert (await ledger.icrc1_balance_of(wallet)) == balance;
     assert (await user.account()).credit == 500;
     assert (await user.withdraw(500)) == 490;
 
