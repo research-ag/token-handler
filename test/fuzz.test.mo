@@ -120,9 +120,10 @@ for (round in Nat.range(0, 150)) {
   func retryAll() : async* () {
     for ((id, transfer) in handler.unresolvedTransfers().values()) {
       switch (await* handler.retryTransfer(id, ctx)) {
-        case (#ok _) {
+        case (#ok result) {
           countSettled(transfer.kind);
           // The first request was executed if and only if `executeLost` is set.
+          assert result == (if (ledger.executeLost) #executedBefore 7 else #executedNow 7);
           if (ledger.executeLost) retriesDuplicate += 1 else {
             retriesExecuted += 1;
             switch (transfer.kind) {

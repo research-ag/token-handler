@@ -148,7 +148,7 @@ A ledger call can fail after the ledger has executed the transfer. Then TokenHan
 
 There are two ways to settle a transfer:
 
-- **Send it again** with `retryTransfer`. The request is exactly the same, with the same `created_at_time` and memo. A ledger that has executed it before answers that it is a duplicate, otherwise the ledger executes it now. In both cases the transfer is settled as executed. Any other answer proves nothing, and the transfer stays in the list.
+- **Send it again** with `retryTransfer`. The request is exactly the same, with the same `created_at_time` and memo. A ledger that has executed it before answers that it is a duplicate, otherwise the ledger executes it now. In both cases the transfer is settled as executed, and the result tells which one it was: `#executedBefore` or `#executedNow`. Any other answer proves nothing, and the transfer stays in the list.
 - **Look it up** on the ledger, then call `resolveTransfer` and tell whether the ledger has executed it. The memo of the transfer is `token-handler:` followed by its id.
 
 |                                        | `retryTransfer`                               | `resolveTransfer` |

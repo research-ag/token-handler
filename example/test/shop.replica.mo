@@ -119,7 +119,7 @@ actor Test {
       surcharge = 0;
     };
     let balance = await ledger.icrc1_balance_of(wallet);
-    let #ok _ = await shop.retryTransfer(depositId) else Runtime.trap("retry");
+    let #ok(#executedBefore _) = await shop.retryTransfer(depositId) else Runtime.trap("retry");
     assert (await shop.retryTransfer(depositId)) == #err(#NotFound); // only once
     assert (await ledger.icrc1_balance_of(wallet)) == balance;
     assert (await user.account()).credit == 500;

@@ -189,7 +189,7 @@ actor Test {
     let received = await ledgerB.icrc1_balance_of(withdrawal.to);
     await service.allowRetries(b, true);
     let (id2, _) = (await service.unresolved(b))[0];
-    let #ok _ = await service.retryTransfer(b, id2) else Runtime.trap("retry");
+    let #ok(#executedBefore _) = await service.retryTransfer(b, id2) else Runtime.trap("retry");
     assert (await service.unresolved(b)) == [];
     assert (await ledgerB.icrc1_balance_of(withdrawal.to)) == received;
 

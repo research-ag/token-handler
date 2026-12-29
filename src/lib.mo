@@ -54,7 +54,9 @@ module {
   /// An allowance deposit whose outcome is unknown.
   public type AllowanceDeposit = Types.AllowanceDeposit;
 
-  /// Response of `retryTransfer`. The value is the transaction index.
+  /// How a retry settled a transfer. The values are transaction indices.
+  public type RetrySuccess = Unresolved.RetrySuccess;
+  /// Response of `retryTransfer`.
   public type RetryResponse = Unresolved.RetryResponse;
   /// Reasons why a retry did not settle the transfer.
   public type RetryError = Unresolved.RetryError;
@@ -520,10 +522,12 @@ module {
   public func retriesAllowed(self : TokenHandler) : Bool = self.transfers.retriesAllowed;
 
   /// Sends a transfer whose outcome is unknown to the ledger again, with exactly the same request.
-  /// If the ledger has executed the first request then it reports a duplicate, otherwise it
-  /// executes the transfer now. In both cases the transfer is settled as executed, and the
-  /// transaction index is returned. Any other answer proves nothing: then the transfer stays in
-  /// `unresolvedTransfers` and the result is #StillUnknown.
+  /// If the ledger has executed the first request then it reports a duplicate and the result is
+  /// #executedBefore. Otherwise it executes the transfer now and the result is #executedNow. In
+  /// both cases the transfer is settled as executed, and the transaction index is returned. Any
+  /// other answer proves nothing: then the transfer stays in `unresolvedTransfers` and the result
+  /// is
+  /// #StillUnknown.
   ///
   /// It works only within the time window of the ledger, which is 24 hours for most ledgers. Use
   /// `resolveTransfer` afterwards, or if the transfer must not be executed any more.

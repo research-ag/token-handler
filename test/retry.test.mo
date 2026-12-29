@@ -146,7 +146,9 @@ for (kind in kinds.values()) {
     handler.setSurcharge(3, ctx);
 
     ledger.loseAnswer := func() = false;
-    assert (await* handler.retryTransfer(id, ctx)) == #ok 7;
+    assert (await* handler.retryTransfer(id, ctx)) == #ok(
+      if executed #executedBefore 7 else #executedNow 7
+    );
     assert ledger.duplicates == (if executed 1 else 0);
     assert handler.unresolvedTransfers() == [];
     assert isConsistent(ledger, h);
@@ -192,7 +194,7 @@ for (kind in kinds.values()) {
   assert (await* handler.retryTransfer(id, ctx)) == #err(#StillUnknown "answer lost");
   assert handler.unresolvedTransfers() == unresolved;
   ledger.loseAnswer := func() = false;
-  assert (await* handler.retryTransfer(id, ctx)) == #ok 7;
+  assert (await* handler.retryTransfer(id, ctx)) == #ok(#executedBefore 7);
   assert ledger.duplicates == 1;
   assert isConsistent(ledger, h);
 };
@@ -269,7 +271,7 @@ do {
     assert handler.userCredit(user) == 0;
   };
   ignore ledger.transfer_from_.stage_unlocked(?#Err(#Duplicate { duplicate_of = 42 }));
-  assert (await* handler.retryTransfer(0, ctx)) == #ok 42;
+  assert (await* handler.retryTransfer(0, ctx)) == #ok(#executedBefore 42);
   assert handler.userCredit(user) == 10;
   assert journal.eventsSinceLastCheck().size() == errors.size() + 2;
   assert journal.matchesBooks();
@@ -292,7 +294,7 @@ do {
   assert withdrawal != consolidation;
   for ((id, request) in [(1, withdrawal), (2, consolidation)].values()) {
     ignore ledger.transfer_.stage_unlocked(?#Ok 1);
-    assert (await* handler.retryTransfer(id, ctx)) == #ok 1;
+    assert (await* handler.retryTransfer(id, ctx)) == #ok(#executedNow 1);
     assert ledger.lastTransfer() == request;
   };
   ignore journal.eventsSinceLastCheck();
@@ -336,7 +338,7 @@ do {
         let #err(#StillUnknown _) = await f else Runtime.trap("still unknown");
         assert handler.unresolvedTransfers().size() == 1;
       };
-      case _ assert (await f) == #ok 5;
+      case _ assert (await f) == #ok(#executedNow 5);
     };
   };
   assert handler.unresolvedTransfers() == [];
@@ -368,7 +370,9 @@ do {
   assert ledger.get(external) + 2 * 107 == before + 2 * 93;
   handler.allowRetries(true);
   ledger.loseAnswer := func() = false;
-  for (id in ids.values()) assert (await* handler.retryTransfer(id, ctx)) == #ok 7;
+  for (id in ids.values()) {
+    assert (await* handler.retryTransfer(id, ctx)) == #ok(#executedBefore 7);
+  };
   assert ledger.duplicates == 5;
   assert isConsistent(ledger, h);
 };

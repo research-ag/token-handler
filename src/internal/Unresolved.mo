@@ -25,8 +25,16 @@ module {
     #StillUnknown : Text;
   };
 
-  /// Response of `retry`. The value is the transaction index.
-  public type RetryResponse = Result<Nat, RetryError>;
+  /// How a retry settled a transfer. The values are transaction indices.
+  public type RetrySuccess = {
+    /// The ledger had not executed the transfer before. The tokens were moved by this retry.
+    #executedNow : Nat;
+    /// The ledger had executed the transfer before. This retry moved nothing.
+    #executedBefore : Nat;
+  };
+
+  /// Response of `retry`.
+  public type RetryResponse = Result<RetrySuccess, RetryError>;
 
   /// Bookkeeping for a transfer with a known outcome. Must not trap.
   func book(self : Types.TokenHandler, transfer : Types.Transfer, executed : Bool) {
@@ -102,6 +110,7 @@ module {
     let ?transfer = self.transfers.unresolved.get(id) else return #err(#NotFound);
     if (transfer.createdAt == null) return #err(#NotRepeatable);
     self.transfers.unresolved.remove(id);
+    var duplicate = false;
 
     await* self.transfers.run<ICRC1.TransferFromError, RetryResponse>(
       id,
@@ -130,7 +139,10 @@ module {
           );
         };
         switch outcome {
-          case (#refused(#Duplicate { duplicate_of })) #executed duplicate_of;
+          case (#refused(#Duplicate { duplicate_of })) {
+            duplicate := true;
+            #executed duplicate_of;
+          };
           case _ outcome;
         };
       },
@@ -139,7 +151,7 @@ module {
         let text = switch outcome {
           case (#executed txid) {
             log(transfer, true, ctx);
-            return #ok txid;
+            return #ok(if duplicate #executedBefore txid else #executedNow txid);
           };
           case (#refused error) debug_show error;
           case (#notCalled) "the ledger could not be called";
