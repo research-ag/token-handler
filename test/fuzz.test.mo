@@ -4,6 +4,7 @@ import List "mo:core/List";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
+import Time "mo:core/Time";
 
 import TokenHandler "../src";
 import Util "util/common";
@@ -62,6 +63,10 @@ var settledDraws = 0;
 var retriesExecuted = 0;
 /// Retries that the ledger recognized as duplicates.
 var retriesDuplicate = 0;
+/// Batches after which transfers were paused.
+var pauses = 0;
+/// Transfers that were refused because of a pause.
+var pausedTransfers = 0;
 /// Retries after which the outcome is still unknown.
 var retriesUnknown = 0;
 
@@ -87,7 +92,9 @@ for (round in Nat.range(0, 150)) {
   var received = 0; // by `destination`
   // in half of the rounds the answers of some transfers are lost
   ledger.executeLost := random(2) == 0;
-  if (round % 2 == 0) ledger.loseAnswer := func() = random(6) == 0;
+  // and in some of them so many that transfers are paused
+  let lossRate = if (round % 8 == 0) 2 else 6;
+  if (round % 2 == 0) ledger.loseAnswer := func() = random(lossRate) == 0;
   var thrown = 0;
   var settled = 0;
 
@@ -186,6 +193,8 @@ for (round in Nat.range(0, 150)) {
             ctx,
           )) {
             case (#err(#BadFee _)) badFees += 1;
+            // the simulated ledger never returns this error
+            case (#err(#TemporarilyUnavailable)) pausedTransfers += 1;
             case r if (countWithdrawal(r)) withdrawals += 1;
           };
         });
@@ -198,6 +207,7 @@ for (round in Nat.range(0, 150)) {
             ctx,
           )) {
             case (#ok _) draws += 1;
+            case (#err(#TemporarilyUnavailable)) pausedTransfers += 1;
             case _ {};
           };
         });
@@ -250,6 +260,15 @@ for (round in Nat.range(0, 150)) {
     if (random(2) == 0) await* retryAll();
     resolveAll();
     assert settled == thrown;
+    if (handler.transfersPaused()) {
+      pauses += 1;
+      // ended by the administrator, or it is time for a test, or it goes on
+      switch (random(4)) {
+        case 0 handler.resumeTransfers();
+        case 1 handler.transfers.nextTest := Time.now();
+        case _ {};
+      };
+    };
 
     // nothing is underway now
     let s = handler.state();
@@ -295,6 +314,8 @@ let counts = {
   retriesExecuted;
   retriesDuplicate;
   retriesUnknown;
+  pauses;
+  pausedTransfers;
 };
 if (
   operations < 10_000
@@ -310,6 +331,8 @@ if (
     or retriesExecuted < 30
     or retriesDuplicate < 30
     or retriesUnknown < 30
+    or pauses < 30
+    or pausedTransfers < 20
 ) {
   Runtime.trap("not enough activity: " # debug_show counts);
 };

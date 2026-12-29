@@ -13,6 +13,9 @@
 - Add `classifyCallError`, which tells whether a failed call of the application can have had an effect
 - All transfers have a `created_at_time` and a unique memo, `token-handler:` followed by a number
 - Add the missing error `#TooOld` to the response of `depositFromAllowance`
+- Pause new transfers after three unknown outcomes without a success in between. The pause ends when a test transfer is executed. Add `transfersPaused` and `resumeTransfers`
+- Freeze the handler if the ledger refuses a consolidation because tokens are missing in the deposit account
+- `trigger` stops if the handler is frozen in the meantime
 - Add `unfreeze`
 - Do not accept accounts of the service as source of an allowance deposit, reject malformed subaccounts
 - User transfers do not change the tracked ledger fee directly, the fee is read from the ledger

@@ -65,10 +65,11 @@ module {
   /// creditAmount = the amount of credit that is deducted. `to` receives this amount minus the fee.
   /// userExpectedFee = if not null then the withdrawal is only made if the fee has this value
   ///
-  /// #err means that nothing was transferred and the credit was returned. Throws if the outcome of
-  /// the transfer is unknown. In that case the credit is NOT returned, `creditAmount` stays in
-  /// `lockedFunds`, the withdrawal is stored in `transfers` and an #error event is logged. The
-  /// caller must not refund the user. See the module `Unresolved`.
+  /// #err means that nothing was transferred and the credit was returned. #TemporarilyUnavailable
+  /// can come from the ledger, or it means that transfers are paused, see `Transfer.isPaused`.
+  /// Throws if the outcome of the transfer is unknown. In that case the credit is NOT returned,
+  /// `creditAmount` stays in `lockedFunds`, the withdrawal is stored in `transfers` and an #error
+  /// event is logged. The caller must not refund the user. See the module `Unresolved`.
   public func withdraw(
     self : WithdrawalManager,
     transfers : Transfer.Transfers,
@@ -96,6 +97,8 @@ module {
       error_code = 0;
       message = "invalid subaccount";
     });
+
+    if (not transfers.mayStart()) return #err(#TemporarilyUnavailable);
 
     // Take the credit before the call: a second withdrawal during the call must not be able to use
     // it again.
@@ -176,6 +179,7 @@ module {
           };
         };
       },
+      ctx,
     );
   };
 

@@ -241,6 +241,7 @@ actor Test {
       ctx,
     ) and not handler.resolveTransfer(id + 2, false, ctx);
     assert handler.trackedDeposit(user) == ?100;
+    handler.resumeTransfers(); // this was the third unknown outcome
 
     let creditBefore = handler.userCredit(user);
     assert await* trapsInLog(#allowance);
@@ -337,6 +338,54 @@ actor Test {
     assert handler.unresolvedTransfers() == list;
     assert handler.resolveTransfer(list[0].0, false, ctx);
     assert handler.unfreeze(ctx);
+  };
+
+  /// Unknown outcomes are counted and a success ends the pause, also if the log function or the
+  /// application traps. A test that does not reach the ledger does not use up the time for the
+  /// test.
+  func testPause() : async* () {
+    handler.resumeTransfers();
+    let credit = handler.userCredit(user);
+    rejectTransfer := true;
+    let start = Time.now();
+    assert await* trapsInLog(#withdraw);
+    assert await* traps(#withdrawAndTrap);
+    assert not handler.transfersPaused();
+    assert await* trapsInLog(#withdraw);
+    assert handler.transfersPaused();
+    let interval = 300_000_000_000;
+    let nextTest = handler.transfers.nextTest;
+    assert start + interval <= nextTest and nextTest <= Time.now() + interval;
+    rejectTransfer := false;
+
+    let ledgerCallsBefore = ledgerCalls;
+    for (op in ([#withdraw, #allowance, #trigger] : [Operation]).values()) await run(op);
+    assert ledgerCalls == ledgerCallsBefore;
+    assert handler.unresolvedTransfers().size() == 3;
+
+    handler.transfers.nextTest := Time.now();
+    for (ledger in ["rrkah-fqaaa-aaaaa-aaaaq-cai", "aaaaa-aa"].values()) {
+      assert (await* handler.withdrawFromCredit(
+        user,
+        external,
+        50,
+        null,
+        ctxWithLedger(ledger),
+      )) == #err(#CallIcrc1LedgerError);
+    };
+    await runWithFullQueue(#withdraw);
+    assert handler.transfersPaused();
+    assert await* trapsInLog(#withdraw);
+    assert ledgerCalls == ledgerCallsBefore + 1;
+    assert not handler.transfersPaused();
+
+    for ((id, _) in handler.unresolvedTransfers().values()) assert handler.resolveTransfer(
+      id,
+      false,
+      ctx,
+    );
+    assert handler.userCredit(user) + 50 == credit;
+    assert handler.assertInvariant(ctx);
   };
 
   /// The call did not reach the ledger: nothing was moved, everything is as before.
@@ -505,5 +554,6 @@ actor Test {
     await* testFrozen();
     await* testUnknownOutcomes();
     await* testRetries();
+    await* testPause();
   };
 };

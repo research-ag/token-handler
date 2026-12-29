@@ -4,8 +4,8 @@ import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 
 import TokenHandler "../src";
+import ICRC1 "../src/internal/icrc1-api";
 import Util "util/common";
-import Sim "util/sim_ledger";
 
 /// A user.
 let user1 = Principal.fromBlob("1");
@@ -387,26 +387,42 @@ do {
   done();
 };
 
-// A deposit that the ledger refuses to transfer does not block smaller deposits.
-do {
-  let ledger = Sim.Sim(Util.own(), 1);
+// A deposit that the ledger refuses to transfer does not block smaller deposits. It does not freeze
+// the handler either, unless the account has less tokens than the tracked deposit.
+for (
+error in (
+  [
+    #TemporarilyUnavailable,
+    // some ledgers check the balance with their current fee before they check the fee
+    #InsufficientFunds { balance = 1000 },
+    #InsufficientFunds { balance = 1001 },
+  ] : [ICRC1.TransferError]
+).values()
+) {
   let {
     handler;
     ctx;
     journal;
-  } = Util.createHandler(ledger, false);
-  ignore await* handler.fetchFee(ctx);
-  ledger.mint(ledger.dep(user1), 1000);
+    ledger;
+    state;
+    done;
+  } = await* Util.setup({
+    Util.defaults with name = "refused deposit";
+    fee = 1;
+  });
+  ignore ledger.balance_.stage_unlocked(?1000);
   ignore await* handler.notify(user1, ctx);
-  ledger.mint(ledger.dep(user2), 500);
+  ignore ledger.balance_.stage_unlocked(?500);
   ignore await* handler.notify(user2, ctx);
-  ledger.set(ledger.dep(user1), 0);
+  ignore ledger.transfer_.stage_unlocked(?#Err error);
+  ignore ledger.transfer_.stage_unlocked(?#Ok 1);
   await* handler.trigger(3, ctx);
-  assert ledger.get(ledger.dep(user2)) == 0;
   assert handler.trackedDeposit(user1) == ?1000;
   assert handler.trackedDeposit(user2) == ?0;
+  assert state() == (1000, 499, 1);
   assert handler.state().users.locked == 0;
   assert journal.matchesBooks();
+  done();
 };
 
 // Order and number of the consolidations of several users.
