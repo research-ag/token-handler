@@ -57,9 +57,19 @@ module {
     };
   };
 
-  /// Logs the end of a transfer.
-  func log(transfer : Types.Transfer, executed : Bool, ctx : Types.TokenHandlerContext) {
-    switch (transfer.kind) {
+  /// Logs the change of the books, if there is one, and that the transfer is settled.
+  func log(
+    id : Nat,
+    transfer : Types.Transfer,
+    executed : Bool,
+    by : {
+      #administrator;
+      #retry;
+    },
+    ctx : Types.TokenHandlerContext,
+  ) {
+    let kind = transfer.kind;
+    switch kind {
       case (#withdrawal w) WithdrawalManager.log(w, executed, ctx);
       case (#consolidation c) DepositManager.log(
         c,
@@ -69,6 +79,16 @@ module {
       );
       case (#allowanceDeposit d) AllowanceManager.log(d, executed, ctx);
     };
+    let user = switch kind {
+      case (#withdrawal { p = ?p } or #consolidation { p } or #allowanceDeposit { p }) p;
+      case (#withdrawal { p = null }) Types.noUser();
+    };
+    ctx.log(user, #transferSettled {
+      id;
+      kind;
+      executed;
+      by;
+    });
   };
 
   /// Settles a transfer after an administrator looked it up on the ledger. Returns false if `id` is
@@ -88,7 +108,13 @@ module {
     };
     self.transfers.unresolved.remove(id);
     book(self, transfer, executed);
-    log(transfer, executed, ctx);
+    log(
+      id,
+      transfer,
+      executed,
+      #administrator,
+      ctx,
+    );
     true;
   };
 
@@ -150,7 +176,13 @@ module {
       func(outcome) : async* RetryResponse {
         let text = switch outcome {
           case (#executed txid) {
-            log(transfer, true, ctx);
+            log(
+              id,
+              transfer,
+              true,
+              #retry,
+              ctx,
+            );
             return #ok(if duplicate #executedBefore txid else #executedNow txid);
           };
           case (#refused error) debug_show error;

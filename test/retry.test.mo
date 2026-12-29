@@ -1,5 +1,6 @@
 // Transfers with an unknown outcome that are sent again: retryTransfer.
 import Array "mo:core/Array";
+import List "mo:core/List";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
@@ -273,7 +274,8 @@ do {
   ignore ledger.transfer_from_.stage_unlocked(?#Err(#Duplicate { duplicate_of = 42 }));
   assert (await* handler.retryTransfer(0, ctx)) == #ok(#executedBefore 42);
   assert handler.userCredit(user) == 10;
-  assert journal.eventsSinceLastCheck().size() == errors.size() + 2;
+  // plus #error, #allowanceDrawn, #transferSettled
+  assert journal.eventsSinceLastCheck().size() == errors.size() + 3;
   assert journal.matchesBooks();
 
   // The requests of a withdrawal and of a consolidation are repeated exactly, too.
@@ -347,6 +349,46 @@ do {
   ignore journal.eventsSinceLastCheck();
   assert journal.matchesBooks();
   done();
+};
+
+// Each settled transfer is logged with its user, after the event for the change of the books.
+for (kind in kinds.values()) {
+  for (by in ([#administrator, #retry] : [{
+    #administrator;
+    #retry;
+  }]).values()) {
+    for (executed in [false, true].values()) {
+      let (ledger, h) = await* funded();
+      let { handler } = h;
+      handler.allowRetries(true);
+      ledger.loseAnswer := func() = true;
+      ignore await* start(kind, h);
+      ledger.loseAnswer := func() = false;
+      let (id, transfer) = handler.unresolvedTransfers()[0];
+
+      let events = List.empty<(Principal, TokenHandler.LogEvent)>();
+      let ctx = {
+        h.ctx with log = func(p : Principal, e : TokenHandler.LogEvent) = events.add((p, e));
+      };
+      // a retry can only settle a transfer as executed
+      let isExecuted = executed or by == #retry;
+      switch by {
+        case (#administrator) assert handler.resolveTransfer(id, executed, ctx);
+        case (#retry) assert (await* handler.retryTransfer(id, ctx)) == #ok(#executedNow 7);
+      };
+      assert events.last() == ?(
+        if (kind == #withdrawFromPool) Principal.fromBlob("") else user,
+        #transferSettled {
+          id;
+          kind = transfer.kind;
+          executed = isExecuted;
+          by;
+        },
+      );
+      let isWithdrawal = kind == #withdraw or kind == #withdrawFromPool;
+      assert events.size() == (if (isExecuted or isWithdrawal) 2 else 1);
+    };
+  };
 };
 
 // Equal transfers are not duplicates of each other: each of them has its own memo. All kinds share

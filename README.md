@@ -134,6 +134,7 @@ Most functions also take a `TokenHandlerContext`. Always create it with `TokenHa
 - Do not hold several futures of the functions in this package and await them later. Await them one after the other, or place each one in its own self-call.
 - `#err` from `withdrawFromCredit`, `withdrawFromPool` or `depositFromAllowance` means that no tokens were moved. A withdrawal has returned the credit.
 - If one of these functions **throws** then the outcome of the transfer is unknown. **Do not refund the user.** An `#error` event with the details was logged.
+- An application that calls other canisters to move funds can use `classifyCallError` for errors of these calls. It tells whether a refund is safe.
 - Events are logged after the operation was booked. Events of operations that run at the same time can therefore be logged in another order than they were booked, for example a withdrawal before the deposit that it was paid from. The sums are right once no operation is underway.
 
 ### Unknown outcomes
@@ -160,6 +161,8 @@ There are two ways to settle a transfer:
 | Works while the handler is frozen      | no                                            | yes               |
 
 `retryTransfer` must be allowed first with `allowRetries(true)`. **Do this only if the ledger detects duplicates as described in ICRC-1.** The DFINITY ledgers do. Some ledgers ignore `created_at_time`: there a retry can pay a second time. Others check the balance before they look for duplicates: there a consolidation that was executed stays in the list, because the deposit account is empty, and only `resolveTransfer` can settle it. TokenHandler never sends a transfer again by itself.
+
+Each settled transfer is logged with a `#transferSettled` event. It tells whether the transfer was executed, and whether an administrator or a retry has settled it. An application that keeps its own records can correct them with this event.
 
 Transfers that are still in flight are not in the list, and settled transfers are removed. The functions refuse both, so the canister does not have to be stopped and nothing can be settled twice.
 
@@ -396,6 +399,18 @@ persistent actor class Service() = self {
 
 Locked users and withdrawals are taken over in the same way as from version 0.0.4. A frozen handler stays frozen. The migration works only once. Remove the expression right after the upgrade, otherwise the next upgrade is refused. The data stays unchanged in that case.
 
+If your application stores the events of the handler then the upgrade can be refused although the handler is migrated. `LogEvent` has the new case `#transferSettled`, and Motoko does not accept a new case in stored data that is mutable, for example in a `[var LogEvent]` or a `List`. Copy the events once in the same migration. The old type is `Migration.LogEventV2`, and each old event can be used as a `LogEvent`:
+
+```motoko
+import VarArray "mo:core/VarArray";
+import TokenHandler "mo:token-handler";
+import Migration "mo:token-handler/Migration";
+
+func migrateEvents(old : [var Migration.LogEventV2]) : [var TokenHandler.LogEvent] {
+  old.map<Migration.LogEventV2, TokenHandler.LogEvent>(func(event) = event);
+};
+```
+
 ## Implementation
 
 Apps import only the modules in `src/`:
@@ -419,6 +434,7 @@ The modules in `src/internal/` are not part of the public interface and can chan
 | Data              | Registry with credit, deposit and lock of each user                                     |
 | icrc84-helper     | Tracks the ledger fee, amounts include the fee, deposit accounts are given by principal |
 | Transfer          | Runs one transfer so that its bookkeeping cannot get lost, classifies failed calls      |
+| Unresolved        | Settles transfers with an unknown outcome                                               |
 | icrc1-agent       | Ledger calls that never throw                                                           |
 | icrc1-api         | Types of an ICRC-1 and ICRC-2 ledger                                                    |
 
@@ -434,6 +450,11 @@ flowchart TD
   L --> FM[FeeManager]
   L --> A[icrc84-helper]
   L --> DA[Data]
+  L --> UN[Unresolved]
+  UN --> D
+  UN --> AM
+  UN --> W
+  UN --> T
   D --> FM
   AM --> FM
   W --> FM
