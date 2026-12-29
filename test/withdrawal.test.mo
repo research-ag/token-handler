@@ -391,13 +391,38 @@ do {
     id;
   };
 
+  /// The event for a settled withdrawal.
+  func settled(
+    id : Nat,
+    p : ?Principal,
+    creditAmount : Nat,
+    withdrawn : Nat,
+    executed : Bool,
+  ) : TokenHandler.LogEvent = #transferSettled {
+    id;
+    kind = #withdrawal {
+      p;
+      to = external;
+      creditAmount;
+      withdrawn;
+    };
+    executed;
+    by = #administrator;
+  };
+
   // from credit, not executed
   let id1 = await* withdrawUnknown(?user1, 10, 8);
   assert handler.userCredit(user1) == 10;
   assert not handler.resolveTransfer(id1 + 1, false, ctx);
   assert handler.resolveTransfer(id1, false, ctx);
   assert handler.userCredit(user1) == 20;
-  assert journal.hasEvents([#locked(-10)]);
+  assert journal.hasEvents([#locked(-10), settled(
+    id1,
+    ?user1,
+    10,
+    8,
+    false,
+  )]);
 
   // from credit, executed
   let id2 = await* withdrawUnknown(?user1, 10, 8);
@@ -410,14 +435,26 @@ do {
     amount = 10;
     withdrawn = 8;
     surcharge = 2;
-  })]);
+  }), settled(
+    id2,
+    ?user1,
+    10,
+    8,
+    true,
+  )]);
 
   // from the pool, not executed
   let id3 = await* withdrawUnknown(null, 6, 6);
   assert handler.poolCredit() == 4;
   assert handler.resolveTransfer(id3, false, ctx);
   assert handler.poolCredit() == 10;
-  assert journal.hasEvents([#locked(-6)]);
+  assert journal.hasEvents([#locked(-6), settled(
+    id3,
+    null,
+    6,
+    6,
+    false,
+  )]);
 
   // from the pool, executed
   let id4 = await* withdrawUnknown(null, 6, 6);
@@ -428,7 +465,13 @@ do {
     amount = 6;
     withdrawn = 6;
     surcharge = 0;
-  })]);
+  }), settled(
+    id4,
+    null,
+    6,
+    6,
+    true,
+  )]);
 
   // nothing is locked any more
   assert handler.withdrawalManager.lockedFunds == 0;

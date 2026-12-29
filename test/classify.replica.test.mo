@@ -1,4 +1,4 @@
-// The system messages that Transfer.classify depends on. They are not specified. If this test fails
+// The system messages that classifyCallError depends on. They are not specified. If this test fails
 // after an update of PocketIC then the messages have changed, and `classify` must be adapted.
 import Error "mo:core/Error";
 import Nat "mo:core/Nat";
@@ -6,7 +6,7 @@ import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 import Text "mo:core/Text";
 
-import Transfer "../src/internal/Transfer";
+import TokenHandler "../src";
 import Callee "util/callee";
 
 /// Calls another canister in all states in which a call can fail.
@@ -25,14 +25,14 @@ actor Test {
     while (held) ignore await management.raw_rand();
   };
 
-  /// Returns how `classify` sees the error of `f`, and its message. Traps if there is no error.
-  /// Makes several attempts, one per round, because a canister does not stop immediately.
+  /// Returns how `classifyCallError` sees the error of `f`, and its message. Traps if there is no
+  /// error. Makes several attempts, one per round, because a canister does not stop immediately.
   func failure(f : () -> async* ()) : async* ({
     #notCalled;
     #unknown : Text;
   }, Text) {
     for (_ in Nat.range(0, 20)) {
-      try { await* f() } catch e return (Transfer.classify(e), e.message());
+      try { await* f() } catch e return (TokenHandler.classifyCallError(e), e.message());
       ignore await management.raw_rand(); // takes a round
     };
     Runtime.trap("the call must fail");

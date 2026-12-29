@@ -190,7 +190,12 @@ do {
     amount = 12;
     credited = 10;
     surcharge = 2;
-  })]);
+  }), #transferSettled {
+    id;
+    kind = #allowanceDeposit deposit;
+    executed = true;
+    by = #administrator;
+  }]);
 
   // not executed: nothing changes. The deposit cannot be settled while it is in flight.
   let i = ledger.transfer_from_.stage(null);
@@ -239,7 +244,7 @@ do {
   )) == #err(#TemporarilyUnavailable);
   assert handler.unresolvedTransfers() == [];
   let events = journal.eventsSinceLastCheck();
-  assert events.size() == 2; // one `#error` and one `#allowanceDrawn`
+  assert events.size() == 3; // `#error`, `#transferSettled` and `#allowanceDrawn`
   assert journal.matchesBooks();
   done();
 };

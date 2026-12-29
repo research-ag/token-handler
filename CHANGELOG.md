@@ -9,6 +9,8 @@
 - Withdrawals and allowance deposits throw if the outcome of the transfer is unknown. The credit is not returned in this case
 - Store transfers with an unknown outcome. Add `unresolvedTransfers` to find them and `resolveTransfer` to settle each of them once
 - Add `retryTransfer`, which sends such a transfer again. It is off until the application calls `allowRetries`, because it is safe only with a ledger that detects duplicates. The result tells whether the tokens were moved by the retry or before
+- Add the event `#transferSettled` for each transfer that was settled with `resolveTransfer` or `retryTransfer`
+- Add `classifyCallError`, which tells whether a failed call of the application can have had an effect
 - All transfers have a `created_at_time` and a unique memo, `token-handler:` followed by a number
 - Add the missing error `#TooOld` to the response of `depositFromAllowance`
 - Add `unfreeze`

@@ -117,7 +117,7 @@ module {
           totalWithdrawn += withdrawn;
           handlerPoolAndFees += surcharge;
         };
-        case (#feeUpdated _ or #surchargeUpdated _ or #error _) {};
+        case (#feeUpdated _ or #surchargeUpdated _ or #transferSettled _ or #error _) {};
       };
     };
 

@@ -244,12 +244,33 @@ module {
   /// The principal of events that do not belong to a user.
   public func noUser() : Principal = Principal.fromBlob("");
 
+  /// Events of transfers whose outcome was unknown.
+  public type UnresolvedLogEvent = {
+    /// The transfer was settled. The change of the books has its own event, which is logged before.
+    /// It has none if a consolidation or an allowance deposit was not executed.
+    #transferSettled : {
+      /// The id of the transfer.
+      id : Nat;
+      /// The purpose of the transfer.
+      kind : TransferKind;
+      /// True if the ledger has executed the transfer.
+      executed : Bool;
+      /// Who found out: an administrator with `resolveTransfer`, or the ledger with
+      /// `retryTransfer`.
+      by : {
+        #administrator;
+        #retry;
+      };
+    };
+  };
+
   /// All events that are passed to the log function of the context.
   public type LogEvent = DepositManagerLogEvent
   or AllowanceManagerLogEvent
   or WithdrawalManagerLogEvent
   or CreditManagerLogEvent
   or FeeManagerLogEvent
+  or UnresolvedLogEvent
   or {
     /// The handler was frozen, or the outcome of a transfer is unknown.
     #error : Text;

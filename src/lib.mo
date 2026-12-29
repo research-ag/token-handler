@@ -10,6 +10,7 @@
 /// Contributors: Andrii Stepanov (AStepanov25), Denys Kushnarov (reginleif888), Andy Gura
 /// (AndyGura)
 
+import Error "mo:core/Error";
 import Int "mo:core/Int";
 import Iter "mo:core/Iter";
 import Map "mo:core/Map";
@@ -137,6 +138,21 @@ module {
     Prim.actorOfPrincipal<ICRC1.Service>(ledgerPrincipal)
     |> ICRC1.apiFromService(_);
   };
+
+  /// Tells whether a failed update call can have had an effect. `e` must be the error that was
+  /// caught directly at the call, not one that was thrown by other code in between.
+  ///
+  /// - #notCalled: the callee did not execute the call. It is safe to undo what was done for it,
+  ///   for example to refund a user.
+  /// - #unknown: the callee may have executed the call. The value is the error message. A refund
+  ///   can pay twice.
+  ///
+  /// The handler uses it for its own transfers. It is meant for other calls of the application that
+  /// move funds.
+  public func classifyCallError(e : Error.Error) : {
+    #notCalled;
+    #unknown : Text;
+  } = Transfer.classify(e);
 
   /// Creates a new handler.
   /// If `triggerOnNotifications` is set then each new deposit schedules a consolidation.

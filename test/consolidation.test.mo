@@ -272,6 +272,16 @@ do {
   assert handler.trackedDeposit(user1) == ?20;
   assert handler.state().balance.underway == 0;
   assert state() == (20, 0, 1);
+  let kind = #consolidation {
+    p = user1;
+    deposit = 20;
+  };
+  assert journal.hasEvents([#transferSettled {
+    id = 0;
+    kind;
+    executed = false;
+    by = #administrator;
+  }]);
 
   // executed
   await* triggerUnknown(1);
@@ -286,7 +296,12 @@ do {
     credited = 15;
     deducted = 20;
     fee = 5;
-  })]);
+  }), #transferSettled {
+    id = 1;
+    kind;
+    executed = true;
+    by = #administrator;
+  }]);
   assert not handler.resolveTransfer(1, true, ctx);
   assert handler.unresolvedTransfers() == [];
 
