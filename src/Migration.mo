@@ -120,6 +120,52 @@ module {
     var isFrozen_ : Bool;
   };
 
+  /// The events of the development versions before 0.1.0. An application needs this type if it
+  /// stores events in something mutable, for example in a `[var LogEvent]`: Motoko refuses the
+  /// upgrade then, because the current `LogEvent` has more cases. Each old event is also a current
+  /// one, so the application only has to copy them.
+  public type LogEventV2 = {
+    #newDeposit : {
+      depositInc : Nat;
+      creditInc : Nat;
+      ledgerFee : Nat;
+      surcharge : Nat;
+    };
+    #depositInc : Nat;
+    #consolidated : {
+      deducted : Nat;
+      credited : Nat;
+      fee : Nat;
+    };
+    #allowanceDrawn : {
+      amount : Nat;
+      credited : Nat;
+      surcharge : Nat;
+    };
+    #withdraw : {
+      to : {
+        owner : Principal;
+        subaccount : ?Blob;
+      };
+      amount : Nat;
+      withdrawn : Nat;
+      surcharge : Nat;
+    };
+    #locked : Int;
+    #credited : Nat;
+    #debited : Nat;
+    #feeUpdated : {
+      old : Nat;
+      new : Nat;
+      delta : Int;
+    };
+    #surchargeUpdated : {
+      old : Nat;
+      new : Nat;
+    };
+    #error : Text;
+  };
+
   /// Copies an old red-black tree into a `Map`. Uses its own stack instead of recursion.
   func toMap<K, V>(tree : Tree<K, V>, compare : (K, K) -> Order.Order) : Map.Map<K, V> {
     let map = Map.empty<K, V>();

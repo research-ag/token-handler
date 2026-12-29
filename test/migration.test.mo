@@ -1,6 +1,7 @@
 // Migration of the stable data of version 0.0.4 and of development versions before 0.1.0.
 import Array "mo:core/Array";
 import Principal "mo:core/Principal";
+import VarArray "mo:core/VarArray";
 
 import TokenHandler "../src";
 import Migration "../src/Migration";
@@ -418,4 +419,27 @@ do {
   // a frozen handler stays frozen
   old.isFrozen_ := true;
   assert Migration.migrateStableDataV2(toV2(old)).isFrozen();
+};
+
+// Stored events of the old version can be copied into data for the current events, as described in
+// the README.
+do {
+  func migrateEvents(old : [var Migration.LogEventV2]) : [var TokenHandler.LogEvent] {
+    old.map<Migration.LogEventV2, TokenHandler.LogEvent>(func(event) = event);
+  };
+  let events = migrateEvents([
+    var #credited 1,
+    #withdraw {
+      to = external;
+      amount = 3;
+      withdrawn = 2;
+      surcharge = 1;
+    },
+  ]);
+  assert events[1] == #withdraw {
+    to = external;
+    amount = 3;
+    withdrawn = 2;
+    surcharge = 1;
+  };
 };

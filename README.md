@@ -399,6 +399,18 @@ persistent actor class Service() = self {
 
 Locked users and withdrawals are taken over in the same way as from version 0.0.4. A frozen handler stays frozen. The migration works only once. Remove the expression right after the upgrade, otherwise the next upgrade is refused. The data stays unchanged in that case.
 
+If your application stores the events of the handler then the upgrade can be refused although the handler is migrated. `LogEvent` has the new case `#transferSettled`, and Motoko does not accept a new case in stored data that is mutable, for example in a `[var LogEvent]` or a `List`. Copy the events once in the same migration. The old type is `Migration.LogEventV2`, and each old event can be used as a `LogEvent`:
+
+```motoko
+import VarArray "mo:core/VarArray";
+import TokenHandler "mo:token-handler";
+import Migration "mo:token-handler/Migration";
+
+func migrateEvents(old : [var Migration.LogEventV2]) : [var TokenHandler.LogEvent] {
+  old.map<Migration.LogEventV2, TokenHandler.LogEvent>(func(event) = event);
+};
+```
+
 ## Implementation
 
 Apps import only the modules in `src/`:
