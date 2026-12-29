@@ -1,4 +1,5 @@
 // Migration of the stable data of version 0.0.4 and of development versions before 0.1.0.
+import Array "mo:core/Array";
 import Principal "mo:core/Principal";
 
 import TokenHandler "../src";
@@ -158,14 +159,40 @@ assert handler.state() == {
 assert handler.assertInvariant(ctx);
 
 // The migrated handler works. Calls that were underway are resolved by the administrator.
-assert handler.unresolvedConsolidations() == [(underway, 8)];
-assert handler.unresolvedWithdrawals() == [(0, {
-  p = null;
-  to = Util.main();
-  creditAmount = 2;
-  withdrawn = 2;
-})];
-assert handler.resolveConsolidation(underway, null, ctx);
+assert handler.unresolvedTransfers() == [
+  (
+    0,
+    {
+      kind = #withdrawal {
+        p = null;
+        to = Util.main();
+        creditAmount = 2;
+        withdrawn = 2;
+      };
+      fee = 3;
+      createdAt = null;
+    },
+  ),
+  (
+    1,
+    {
+      kind = #consolidation {
+        p = underway;
+        deposit = 8;
+      };
+      fee = 3;
+      createdAt = null;
+    },
+  ),
+];
+// their requests are not known, so they cannot be sent again
+assert not handler.retriesAllowed();
+handler.allowRetries(true);
+for (id in [0, 1].values()) assert (
+  await* handler.retryTransfer(id, ctx)
+) == #err(#NotRepeatable);
+assert handler.unresolvedTransfers().size() == 2;
+assert handler.resolveTransfer(1, false, ctx);
 // a new withdrawal with an unknown outcome does not replace the old one
 ignore ledger.transfer_.stage_unlocked(null);
 try {
@@ -177,10 +204,10 @@ try {
     ctx,
   );
 } catch _ {};
-assert handler.unresolvedWithdrawals().size() == 2;
-assert handler.resolveWithdrawal(1, false, ctx);
-assert handler.resolveWithdrawal(0, true, ctx);
-assert not handler.resolveWithdrawal(0, true, ctx);
+assert handler.unresolvedTransfers().map(func(id, _) = id) == [0, 2];
+assert handler.resolveTransfer(2, false, ctx);
+assert handler.resolveTransfer(0, true, ctx);
+assert not handler.resolveTransfer(0, true, ctx);
 assert handler.trackedDeposit(underway) == ?8;
 ignore ledger.transfer_.stage_unlocked(?#Ok 1);
 ignore ledger.transfer_.stage_unlocked(?#Ok 2);
@@ -248,15 +275,19 @@ do {
     },
   );
   let ctx = TokenHandlerContext.new(handler, ledger, func(_, _) {});
-  assert handler.unresolvedWithdrawals() == [];
-  assert handler.unresolvedConsolidations() == [(withCredit, 0)];
-  assert handler.resolveConsolidation(withCredit, null, ctx);
+  assert Util.unresolved(handler) == [(0, #consolidation {
+    p = withCredit;
+    deposit = 0;
+  })];
+  assert not handler.resolveTransfer(0, true, ctx); // the deposit is smaller than the fee
+  assert handler.trackedDeposit(withCredit) == null;
+  assert handler.resolveTransfer(0, false, ctx);
   assert handler.trackedDeposit(withCredit) == ?0;
   assert handler.state().users.total == 0;
   assert not handler.isFrozen();
 };
 
-// The record of a development version. The current record is a subtype of it.
+// The record of a development version.
 do {
   let ledger = MockLedger.MockLedger("migration of the record");
   let old = TokenHandler.new({
@@ -297,7 +328,25 @@ do {
   let before = old.state();
   assert (before.users.locked, before.withdrawalManager.lockedFunds) == (1, 23);
 
-  let handler = Migration.migrateStableDataV2(old);
+  /// The same data in the old format.
+  func toV2(h : TokenHandler.TokenHandler) : Migration.StableDataV2 = {
+    h with
+    data = {
+      var tree = h.data.tree;
+      var depositsTree = h.data.depositsTree;
+      var handlerPool = h.data.handlerPool;
+      var lookupCount_ = 99;
+      var size_ = h.state().users.total;
+      var locks_ = h.data.locks_;
+      var credit_sum = h.data.credit_sum;
+      var deposits_count = h.state().users.queued;
+      var deposit_sum = h.data.deposit_sum;
+      unusable_deposit = h.data.unusable_deposit;
+    };
+    var triggerOnNotifications = h.triggerOnNotifications;
+    var isFrozen_ = h.isFrozen_;
+  };
+  let handler = Migration.migrateStableDataV2(toV2(old));
   let ctx = TokenHandlerContext.new(handler, ledger, func(_, _) {});
   assert handler.state() == before;
   assert handler.ownPrincipal == Util.own()
@@ -312,16 +361,27 @@ do {
   assert handler.assertInvariant(ctx);
 
   // the administrator can settle what was locked
-  assert handler.unresolvedConsolidations() == [(underway, 30)];
-  assert handler.unresolvedWithdrawals() == [(0, {
-    p = null;
-    to = Util.main();
-    creditAmount = 23;
-    withdrawn = 23;
-  })];
-  assert handler.unresolvedAllowanceDeposits() == [];
-  assert handler.resolveConsolidation(underway, ?1, ctx);
-  assert handler.resolveWithdrawal(0, false, ctx);
+  assert Util.unresolved(handler) == [
+    (
+      0,
+      #withdrawal {
+        p = null;
+        to = Util.main();
+        creditAmount = 23;
+        withdrawn = 23;
+      },
+    ),
+    (
+      1,
+      #consolidation {
+        p = underway;
+        deposit = 30;
+      },
+    ),
+  ];
+  assert handler.resolveTransfer(1, true, ctx); // with the ledger fee at the time of the migration
+  assert handler.state().flow.consolidated == before.flow.consolidated + 29;
+  assert handler.resolveTransfer(0, false, ctx);
   assert handler.creditUser(withCredit, 23, ctx);
   assert (handler.userCredit(withCredit), handler.trackedDeposit(underway)) == (40, ?0);
 
@@ -341,7 +401,7 @@ do {
     null,
     ctx,
   ) catch _ {};
-  assert handler.unresolvedWithdrawals()[0].0 == 1;
+  assert handler.unresolvedTransfers().map(func(id, _) = id) == [3]; // 2 was a consolidation
   ignore ledger.transfer_from_.stage_unlocked(null);
   try ignore await* handler.depositFromAllowance(
     withCredit,
@@ -350,12 +410,12 @@ do {
     null,
     ctx,
   ) catch _ {};
-  assert handler.resolveAllowanceDeposit(0, true, ctx);
+  assert handler.resolveTransfer(4, true, ctx);
   assert handler.userCredit(withCredit) == 5;
   assert handler.assertInvariant(ctx);
   ledger.dispose();
 
   // a frozen handler stays frozen
   old.isFrozen_ := true;
-  assert Migration.migrateStableDataV2(old).isFrozen();
+  assert Migration.migrateStableDataV2(toV2(old)).isFrozen();
 };

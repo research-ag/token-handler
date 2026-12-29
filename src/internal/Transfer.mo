@@ -1,8 +1,22 @@
 import Error "mo:core/Error";
+import Map "mo:core/Map";
+import Nat "mo:core/Nat";
+import Nat64 "mo:core/Nat64";
 import Text "mo:core/Text";
+import Time "mo:core/Time";
 
-/// Runs one ledger transfer so that its bookkeeping cannot get lost.
+import Types "types";
+
+/// Runs one ledger transfer so that its bookkeeping cannot get lost, and keeps the transfers whose
+/// outcome is unknown.
 module {
+  /// Identifies a transfer. A ledger that detects duplicates executes two requests with the same
+  /// tag and the same arguments only once.
+  public type Tag = {
+    memo : ?Blob;
+    created_at_time : ?Nat64;
+  };
+
   /// Outcome of a transfer. `E` is the error type of the ledger.
   public type Outcome<E> = {
     /// The value is the transaction index.
@@ -13,6 +27,43 @@ module {
     #notCalled;
     /// The ledger may have executed the transfer. The value is the error message.
     #unknown : Text;
+  };
+
+  /// The state of this module.
+  public type Transfers = Types.Transfers;
+
+  /// Creates the state of the module. Retries are not allowed.
+  public func new() : Transfers = {
+    var nextId = 0;
+    unresolved = Map.empty<Nat, Types.Transfer>();
+    var retriesAllowed = false;
+  };
+
+  /// Assigns an id to a new transfer and sets its time.
+  public func create(
+    self : Transfers,
+    kind : Types.TransferKind,
+    fee : Nat,
+  ) : (id : Nat, Types.Transfer) {
+    let id = self.nextId;
+    self.nextId += 1;
+    (
+      id,
+      {
+        kind;
+        fee;
+        createdAt = ?Nat64.fromIntWrap(Time.now());
+      },
+    );
+  };
+
+  /// The tag depends only on the stored data, so a repeated request has the same one. The memo
+  /// makes two transfers different that are otherwise equal, also on a ledger that ignores the
+  /// exact time. It is readable, so that an administrator can find the transfer on the ledger. It
+  /// has up to 32 bytes, which every ICRC-1 ledger accepts, for all ids up to 10^18.
+  public func tag(id : Nat, transfer : Types.Transfer) : Tag = {
+    memo = ?("token-handler:" # id.toText()).encodeUtf8();
+    created_at_time = transfer.createdAt;
   };
 
   /// Classifies an error thrown by an update call. In doubt the answer is #unknown.
@@ -49,25 +100,40 @@ module {
     #unknown(m);
   };
 
-  /// `call` makes the ledger call and nothing else. `book` does the bookkeeping for a known
-  /// outcome, `store` keeps a transfer with an unknown one. Neither must trap. `finish` may trap or
-  /// throw, this has no consequences for the books.
+  /// Runs the transfer `transfer` with the id `id`. `call` makes the ledger call and nothing else.
+  /// `book` does the bookkeeping for a known outcome and must not trap. A transfer with an unknown
+  /// outcome is added to `unresolved`. `finish` may trap or throw, this has no consequences for the
+  /// books.
+  ///
+  /// `repeated` is true if the same request was sent before and its outcome is unknown. Then only
+  /// #executed is a known outcome. If this call has moved nothing then the earlier one still can
+  /// have, so the transfer is stored again.
   public func run<E, T>(
-    call : () -> async* Outcome<E>,
+    self : Transfers,
+    id : Nat,
+    transfer : Types.Transfer,
+    repeated : Bool,
+    call : Tag -> async* Outcome<E>,
     book : {
       #executed;
       #failed;
     } -> (),
-    store : () -> (),
     finish : Outcome<E> -> async* T,
   ) : async* T {
     // unknown until a message that has booked the outcome is committed
     var outcome : Outcome<E> = #unknown "";
+    var booked = false;
     func set(o : Outcome<E>) {
       switch o {
-        case (#executed _) book(#executed);
+        case (#executed _) {
+          book(#executed);
+          booked := true;
+        };
         case (#unknown _) {};
-        case _ book(#failed);
+        case _ if (not repeated) {
+          book(#failed);
+          booked := true;
+        };
       };
       outcome := o;
     };
@@ -75,11 +141,8 @@ module {
     try {
       // The effects of the self-call are committed when it returns, traps in later code cannot undo
       // them.
-      try { await async { set(await* call()) } } catch (e) { set(classify(e)) };
+      try { await async { set(await* call(tag(id, transfer))) } } catch (e) { set(classify(e)) };
       await* finish(outcome);
-    } finally switch outcome {
-      case (#unknown _) store();
-      case _ {};
-    };
+    } finally if (not booked) self.unresolved.add(id, transfer);
   };
 };

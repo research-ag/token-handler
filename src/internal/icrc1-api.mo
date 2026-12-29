@@ -83,6 +83,8 @@ module ICRC1 {
     #InsufficientFunds : { balance : Nat };
     /// The allowance is smaller than the amount plus the fee.
     #InsufficientAllowance : { allowance : Nat };
+    /// `created_at_time` is too long ago.
+    #TooOld;
     /// `created_at_time` is later than the time of the ledger.
     #CreatedInFuture : { ledger_time : Nat64 };
     /// The ledger has already executed the same transfer.

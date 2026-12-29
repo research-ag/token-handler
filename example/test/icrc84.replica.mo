@@ -167,15 +167,31 @@ actor Test {
     assert (await service.icrc84_query([b]))[0].1.credit == 0;
     let events = await service.events(0);
     let (_, _, _, #error _) = events[events.size() - 1] else Runtime.trap("#error event expected");
-    let (id, { p }) = (await service.unresolved(b)).withdrawals[0];
+    let (id, { kind }) = (await service.unresolved(b))[0];
+    let #withdrawal { p } = kind else Runtime.trap("withdrawal expected");
     assert p == ?user;
-    assert await service.resolveWithdrawal(b, id, true);
-    assert not (await service.resolveWithdrawal(b, id, true)); // only once
-    assert (await service.unresolved(b)) == {
-      withdrawals = [];
-      consolidations = [];
-      allowanceDeposits = [];
-    };
+    assert (await service.retryTransfer(b, id)) == #err(#RetriesNotAllowed);
+    assert await service.resolveTransfer(b, id, true);
+    assert not (await service.resolveTransfer(b, id, true)); // only once
+    assert (await service.unresolved(b)) == [];
+
+    // The same with a retry. The ledger does not execute the transfer a second time.
+    await ledgerB.mint(depositAccount, 103);
+    ignore await service.icrc84_notify({ token = b });
+    while ((await ledgerB.icrc1_balance_of(depositAccount)) > 0) {}; // consolidated
+    await ledgerB.failAfterNextTransfer();
+    let ?_ = await* failure(func() : async* () {
+      ignore await service.icrc84_withdraw({
+        withdrawal with amount = 100;
+        token = b;
+      });
+    }) else Runtime.trap("must throw");
+    let received = await ledgerB.icrc1_balance_of(withdrawal.to);
+    await service.allowRetries(b, true);
+    let (id2, _) = (await service.unresolved(b))[0];
+    let #ok(#executedBefore _) = await service.retryTransfer(b, id2) else Runtime.trap("retry");
+    assert (await service.unresolved(b)) == [];
+    assert (await ledgerB.icrc1_balance_of(withdrawal.to)) == received;
 
     // only the admin
     assert (await* failure(func() : async* () { await stranger.registerToken(a) })) != null;

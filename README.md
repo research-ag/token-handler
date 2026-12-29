@@ -138,27 +138,36 @@ Most functions also take a `TokenHandlerContext`. Always create it with `TokenHa
 
 ### Unknown outcomes
 
-A ledger call can fail after the ledger has executed the transfer. Then TokenHandler stores the transfer until an administrator settles it:
+A ledger call can fail after the ledger has executed the transfer. Then TokenHandler stores the transfer until an administrator settles it. All such transfers are in `unresolvedTransfers`:
 
-| Operation         | State after an unknown outcome                     | Find with                     | Settle with               |
-| ----------------- | -------------------------------------------------- | ----------------------------- | ------------------------- |
-| Withdrawal        | The amount stays in `lockedFunds`.                 | `unresolvedWithdrawals`       | `resolveWithdrawal`       |
-| Consolidation     | The user stays locked, `trackedDeposit` is `null`. | `unresolvedConsolidations`    | `resolveConsolidation`    |
-| Allowance deposit | Nothing is credited.                               | `unresolvedAllowanceDeposits` | `resolveAllowanceDeposit` |
+| Operation         | State until it is settled                          |
+| ----------------- | -------------------------------------------------- |
+| Withdrawal        | The amount stays in `lockedFunds`.                 |
+| Consolidation     | The user stays locked, `trackedDeposit` is `null`. |
+| Allowance deposit | Nothing is credited.                               |
 
-To settle it, an administrator:
+There are two ways to settle a transfer:
 
-1. finds the transfer in one of the `unresolved*` lists,
-2. looks it up on the ledger,
-3. calls the `resolve*` function with the id of the transfer, or with the user of the consolidation, and tells whether the ledger has executed it.
+- **Send it again** with `retryTransfer`. The request is exactly the same, with the same `created_at_time` and memo. A ledger that has executed it before answers that it is a duplicate, otherwise the ledger executes it now. In both cases the transfer is settled as executed, and the result tells which one it was: `#executedBefore` or `#executedNow`. Any other answer proves nothing, and the transfer stays in the list.
+- **Look it up** on the ledger, then call `resolveTransfer` and tell whether the ledger has executed it. The memo of the transfer is `token-handler:` followed by its id.
 
-Transfers that are still in flight are not in these lists, and settled transfers are removed. The functions refuse both, so the canister does not have to be stopped and nothing can be settled twice.
+|                                        | `retryTransfer`                               | `resolveTransfer` |
+| -------------------------------------- | --------------------------------------------- | ----------------- |
+| Ledger                                 | must detect duplicates                        | any               |
+| Time limit                             | the time window of the ledger, often 24 hours | none              |
+| The first request was not executed     | the transfer is executed now                  | it is cancelled   |
+| Works after the ledger fee has changed | no                                            | yes               |
+| Works while the handler is frozen      | no                                            | yes               |
+
+`retryTransfer` must be allowed first with `allowRetries(true)`. **Do this only if the ledger detects duplicates as described in ICRC-1.** The DFINITY ledgers do. Some ledgers ignore `created_at_time`: there a retry can pay a second time. Others check the balance before they look for duplicates: there a consolidation that was executed stays in the list, because the deposit account is empty, and only `resolveTransfer` can settle it. TokenHandler never sends a transfer again by itself.
+
+Transfers that are still in flight are not in the list, and settled transfers are removed. The functions refuse both, so the canister does not have to be stopped and nothing can be settled twice.
 
 ### Frozen handler
 
 The handler freezes itself if its books do not match or if a deposit account has lost tokens. Then `notify` returns `null`, `trigger` does nothing, and functions that transfer tokens or change credit trap. It stays frozen across upgrades. Investigate the reason, then call `unfreeze`.
 
-Only administrators may be able to call `unfreeze` and the `resolve*` functions.
+Only administrators may be able to call `unfreeze`, `allowRetries`, `retryTransfer` and `resolveTransfer`.
 
 ### Fees
 
@@ -235,7 +244,7 @@ sequenceDiagram
     T->>T: unlock the user, the deposit is tried again later
   else outcome unknown
     L--xT: call failed
-    Note over T: the user stays locked until resolveConsolidation
+    Note over T: the user stays locked until the transfer is settled
   end
 ```
 
@@ -292,7 +301,7 @@ sequenceDiagram
     T-->>S: err, nothing is credited
   else outcome unknown
     L--xT: call failed
-    Note over T: nothing is credited until resolveAllowanceDeposit
+    Note over T: nothing is credited until the transfer is settled
     T--xS: throws
   end
 ```
@@ -327,7 +336,7 @@ sequenceDiagram
     T-->>S: err, the user can try again
   else outcome unknown
     L--xT: call failed
-    Note over T: the amount stays in lockedFunds until resolveWithdrawal
+    Note over T: the amount stays in lockedFunds until the transfer is settled
     T--xS: throws, do not refund the user
   end
 ```
@@ -356,7 +365,10 @@ let handler = Migration.migrateStableDataV1(
 
 The function needs the principal of the canister, which is not available inside a `with migration` expression. Keep the old variable during the first upgrade and convert it in the actor body. Drop the variable in the next upgrade. Like an upgrade within version 0.0.4, the migration unfreezes a frozen handler.
 
-Users that were locked in the old data are in `unresolvedConsolidations` afterwards. If no consolidation is missing on the ledger for such a user then settle it as not executed, this only unlocks the user. The old data has only the sum of the locked withdrawals. It is in `unresolvedWithdrawals` as one withdrawal from the pool with the id 0.
+Transfers that were not finished in the old data are in `unresolvedTransfers` afterwards. They can be settled only with `resolveTransfer`:
+
+- Each user that was locked has a consolidation there. If the ledger has no consolidation that is missing in the books then settle it as not executed, this only unlocks the user. The old data does not have the fee of the transfer, the migration takes the ledger fee that was known at that time.
+- The old data has only the sum of the locked withdrawals. It is there as one withdrawal from the pool.
 
 ### Upgrading from a development version
 
@@ -447,7 +459,7 @@ flowchart TD
 
 ## Copyright
 
-MR Research AG, 2023 - 2025
+MR Research AG, 2023 - 2026
 
 ## Authors
 

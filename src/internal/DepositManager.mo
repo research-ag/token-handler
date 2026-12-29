@@ -49,7 +49,6 @@ module {
       var totalConsolidated = 0;
       var totalCredited = 0;
       var underwayFunds = 0;
-      unresolved = Set.empty<Principal>();
     };
   };
 
@@ -75,6 +74,7 @@ module {
   /// `freeze` freezes the handler.
   func do_notify(
     self : DepositManager,
+    transfers : Transfer.Transfers,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
@@ -130,6 +130,7 @@ module {
       // we need try-catch so that we don't trap if scheduling fails synchronously
       try ignore async await* trigger(
         self,
+        transfers,
         icrc84,
         data,
         feeManager,
@@ -151,6 +152,7 @@ module {
   /// Errors of the ledger call are not thrown.
   public func notify(
     self : DepositManager,
+    transfers : Transfer.Transfers,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
@@ -169,6 +171,7 @@ module {
     try {
       await* do_notify(
         self,
+        transfers,
         icrc84,
         data,
         feeManager,
@@ -181,55 +184,78 @@ module {
     } finally ignore entry.unlock();
   };
 
-  /// Bookkeeping for an executed consolidation that paid `fee`. Releases the lock. Must not trap.
-  func settle(
+  /// Makes the ledger call of a consolidation.
+  public func send(
+    c : Types.Consolidation,
+    fee : Nat,
+    tag : Transfer.Tag,
+    ctx : Types.TokenHandlerContext,
+  ) : async* ICRC1Agent.TransferResult {
+    await* ICRC84Helper.consolidate(
+      c.p,
+      c.deposit,
+      fee,
+      tag,
+      ctx,
+    );
+  };
+
+  /// Bookkeeping for a consolidation with a known outcome: takes the deposit out of `underwayFunds`
+  /// and unlocks the user. `fee` is the ledger fee in the request. Must not trap.
+  public func book(
     self : DepositManager,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
-    entry : Entry.Entry<Principal>,
-    deposit : Nat,
+    {
+      p;
+      deposit;
+    } : Types.Consolidation,
     fee : Nat,
+    executed : Bool,
   ) {
-    // If the ledger fee changed while the transfer was underway then the fee reserved
-    // for this deposit has already been changed to the new value.
-    // The transfer itself paid the old fee. The difference goes to the handler pool.
-    let reserved = icrc84.fee();
-    self.totalConsolidated += (if (deposit > fee) deposit - fee else 0);
-    entry.setDeposit(0);
-    feeManager.subtractFee(data, reserved);
-    data.changeHandlerPool(reserved : Int - fee);
-    release(self, entry, deposit);
+    // the user is locked, hence the deposit did not change since the request
+    let entry = data.entry(p);
+    if (executed) {
+      // If the ledger fee changed while the transfer was underway then the fee reserved
+      // for this deposit has already been changed to the new value.
+      // The transfer itself paid the old fee. The difference goes to the handler pool.
+      let reserved = icrc84.fee();
+      self.totalConsolidated += (if (deposit > fee) deposit - fee else 0);
+      entry.setDeposit(0);
+      feeManager.subtractFee(data, reserved);
+      data.changeHandlerPool(reserved : Int - fee);
+    };
+    self.underwayFunds -= Nat.min(deposit, self.underwayFunds);
+    ignore entry.unlock();
   };
 
-  /// Logs an executed consolidation. `credited` is the amount that arrived in the main account.
-  func logConsolidated(
-    p : Principal,
-    deposit : Nat,
+  /// Logs the end of a consolidation. There is no event if it was not executed. `credited` is the
+  /// amount that arrived in the main account.
+  public func log(
+    {
+      p;
+      deposit;
+    } : Types.Consolidation,
     fee : Nat,
+    executed : Bool,
     ctx : Types.TokenHandlerContext,
   ) {
-    ctx.log(p, #consolidated({
+    if (executed) ctx.log(p, #consolidated({
       deducted = deposit;
       credited = deposit - fee;
       fee;
     }));
   };
 
-  /// Ends a consolidation: takes the deposit out of `underwayFunds` and unlocks the entry. Must not
-  /// trap.
-  func release(self : DepositManager, entry : Entry.Entry<Principal>, deposit : Nat) {
-    self.underwayFunds -= Nat.min(deposit, self.underwayFunds);
-    ignore entry.unlock();
-  };
-
   /// Attempts to consolidate the funds for a particular principal. If the outcome of the transfer
-  /// is unknown then the entry stays locked, its deposit stays in `underwayFunds`, and the user is
-  /// added to `unresolved`. Unlocking it would be wrong: if the transfer was executed then the
+  /// is unknown then the entry stays locked, its deposit stays in `underwayFunds`, and the transfer
+  /// is stored in `transfers`. Unlocking it would be wrong: if the transfer was executed then the
   /// tracked deposit is too high, a retry fails forever and the next notification freezes the
-  /// handler. See `resolve`.
+  /// handler. See the module `Unresolved`.
   func consolidate(
     self : DepositManager,
+    transfers : Transfer.Transfers,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
@@ -242,39 +268,45 @@ module {
     self.underwayFunds += deposit;
     let p = entry.key();
 
-    await* Transfer.run<ICRC1.TransferError, ICRC1Agent.TransferResult>(
-      func() : async* ICRC1Agent.TransferResult {
-        await* ICRC84Helper.consolidate(
-          p,
-          deposit,
+    let consolidation : Types.Consolidation = {
+      p;
+      deposit;
+    };
+    let (id, transfer) = transfers.create(#consolidation consolidation, fee);
+
+    await* transfers.run<ICRC1.TransferError, ICRC1Agent.TransferResult>(
+      id,
+      transfer,
+      false,
+      func(tag) : async* ICRC1Agent.TransferResult {
+        await* send(
+          consolidation,
           fee,
+          tag,
           ctx,
         );
       },
-      func(outcome) = switch outcome {
-        case (#executed) settle(
-          self,
-          icrc84,
-          data,
-          feeManager,
-          entry,
-          deposit,
-          fee,
-        );
-        case (#failed) release(self, entry, deposit);
-      },
-      func() = self.unresolved.add(p),
+      func(outcome) = book(
+        self,
+        icrc84,
+        data,
+        feeManager,
+        consolidation,
+        fee,
+        outcome == #executed,
+      ),
       func(outcome) : async* ICRC1Agent.TransferResult {
         switch outcome {
-          case (#executed _) logConsolidated(
-            p,
-            deposit,
+          case (#executed _) log(
+            consolidation,
             fee,
+            true,
             ctx,
           );
           // both accounts belong to the service, so this is the fee of the ledger
           case (#refused(#BadFee { expected_fee })) icrc84.setFee(expected_fee, ctx);
           case (#unknown message) ctx.log(p, #error("Consolidation outcome unknown: " # debug_show {
+            id;
             p;
             deposit;
             fee;
@@ -287,52 +319,12 @@ module {
     );
   };
 
-  /// Settles a consolidation whose outcome was unknown, after an operator looked it up on the
-  /// ledger. `executed` is null if the transfer did not happen, otherwise the fee it paid (see the
-  /// #error event). Returns false if `p` is not in `unresolved`, i.e. if the consolidation is still
-  /// in flight or was already settled.
-  public func resolve(
-    self : DepositManager,
-    icrc84 : ICRC84Helper.Ledger,
-    data : Data.Data<Principal>,
-    feeManager : FeeManager.FeeManager,
-    p : Principal,
-    executed : ?Nat,
-    ctx : Types.TokenHandlerContext,
-  ) : Bool {
-    if (not self.unresolved.contains(p)) return false;
-    let entry = data.entry(p); // locked, hence the deposit did not change since the transfer
-    let deposit = entry.deposit();
-    switch (executed) {
-      case (?fee) {
-        if (fee > deposit) return false;
-        settle(
-          self,
-          icrc84,
-          data,
-          feeManager,
-          entry,
-          deposit,
-          fee,
-        );
-        logConsolidated(
-          p,
-          deposit,
-          fee,
-          ctx,
-        );
-      };
-      case null release(self, entry, deposit);
-    };
-    self.unresolved.remove(p);
-    true;
-  };
-
   /// Makes up to `n` consolidation attempts, the largest deposits first. They run one after the
   /// other. Stops if a ledger call fails or if the books do not match any more. A deposit that the
   /// ledger refuses to transfer is not tried again in the same run, it must not block the others.
   public func trigger(
     self : DepositManager,
+    transfers : Transfer.Transfers,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
@@ -351,6 +343,7 @@ module {
 
       let result = await* consolidate(
         self,
+        transfers,
         icrc84,
         data,
         feeManager,

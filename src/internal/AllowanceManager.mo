@@ -1,5 +1,4 @@
 import Error "mo:core/Error";
-import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import R "mo:core/Result";
@@ -45,8 +44,6 @@ module {
   public func new() : AllowanceManager {
     {
       var totalCredited = 0;
-      var nextId = 0;
-      unresolved = Map.empty<Nat, Types.AllowanceDeposit>();
     };
   };
 
@@ -57,10 +54,11 @@ module {
   /// pays this amount plus the fee.
   ///
   /// #err means that nothing was drawn. Throws if the outcome is unknown. In that case nothing is
-  /// credited, the deposit is added to `unresolved` and an
-  /// #error event is logged. See `resolve`.
+  /// credited, the deposit is stored in `transfers` and an #error event is logged. See the module
+  /// `Unresolved`.
   public func depositFromAllowance(
     self : AllowanceManager,
+    transfers : Transfer.Transfers,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
@@ -91,29 +89,34 @@ module {
     let ledgerFee = icrc84.fee();
     ignore ctx.assertInvariant();
 
-    let id = self.nextId;
-    self.nextId += 1;
     let deposit : Types.AllowanceDeposit = {
       p;
       source;
       creditAmount;
       surcharge = surcharge_;
     };
+    let (id, transfer) = transfers.create(#allowanceDeposit deposit, ledgerFee);
 
     // Nothing is booked before the call: if the outcome is unknown then the books do not contain
     // the transfer.
-    await* Transfer.run<ICRC1.TransferFromError, DepositFromAllowanceResponse>(
-      func() : async* ICRC1Agent.TransferFromResult {
-        await* ICRC84Helper.draw(
-          p,
-          source,
-          creditAmount + fee,
+    await* transfers.run<ICRC1.TransferFromError, DepositFromAllowanceResponse>(
+      id,
+      transfer,
+      false,
+      func(tag) : async* ICRC1Agent.TransferFromResult {
+        await* draw(
+          deposit,
           ledgerFee,
+          tag,
           ctx,
         );
       },
-      func(outcome) = if (outcome == #executed) settle(self, data, deposit),
-      func() = self.unresolved.add(id, deposit),
+      func(outcome) = book(
+        self,
+        data,
+        deposit,
+        outcome == #executed,
+      ),
       func(outcome) : async* DepositFromAllowanceResponse {
         switch outcome {
           case (#unknown message) {
@@ -129,7 +132,7 @@ module {
             throw Error.reject(text);
           };
           case (#executed txid) {
-            logDrawn(deposit, ctx);
+            log(deposit, true, ctx);
             #ok(creditAmount, txid);
           };
           case (#notCalled) #err(#CallIcrc1LedgerError);
@@ -149,43 +152,49 @@ module {
     );
   };
 
-  /// Bookkeeping for an executed deposit. Must not trap.
-  /// `creditAmount + surcharge` arrived in the main account, the ledger fee was paid by `source`.
-  func settle(self : AllowanceManager, data : Data.Data<Principal>, d : Types.AllowanceDeposit) {
+  /// Makes the ledger call of a deposit.
+  public func draw(
+    d : Types.AllowanceDeposit,
+    fee : Nat,
+    tag : Transfer.Tag,
+    ctx : Types.TokenHandlerContext,
+  ) : async* ICRC1Agent.TransferFromResult {
+    await* ICRC84Helper.draw(
+      d.p,
+      d.source,
+      d.creditAmount + d.surcharge + fee,
+      fee,
+      tag,
+      ctx,
+    );
+  };
+
+  /// Bookkeeping for a deposit with a known outcome. If it was not executed then there is nothing
+  /// to do. Otherwise `creditAmount + surcharge` arrived in the main account, the ledger fee was
+  /// paid by `source`. Must not trap.
+  public func book(
+    self : AllowanceManager,
+    data : Data.Data<Principal>,
+    d : Types.AllowanceDeposit,
+    executed : Bool,
+  ) {
+    if (not executed) return;
     self.totalCredited += d.creditAmount + d.surcharge;
     ignore data.entry(d.p).changeCredit(d.creditAmount);
     data.changeHandlerPool(d.surcharge);
   };
 
-  /// Logs an executed deposit.
-  func logDrawn({
+  /// Logs the end of a deposit. There is no event if it was not executed.
+  public func log({
     p;
     creditAmount;
     surcharge;
-  } : Types.AllowanceDeposit, ctx : Types.TokenHandlerContext) {
-    ctx.log(p, #allowanceDrawn {
+  } : Types.AllowanceDeposit, executed : Bool, ctx : Types.TokenHandlerContext) {
+    if (executed) ctx.log(p, #allowanceDrawn {
       amount = creditAmount + surcharge;
       credited = creditAmount;
       surcharge;
     });
-  };
-
-  /// Settles a deposit whose outcome was unknown, after an operator looked it up on the ledger. If
-  /// it was executed then the user gets the credit, otherwise it is only forgotten. Returns false
-  /// if `id` is not in `unresolved`, i.e. if the deposit is still in flight or was already settled.
-  public func resolve(
-    self : AllowanceManager,
-    data : Data.Data<Principal>,
-    id : Nat,
-    executed : Bool,
-    ctx : Types.TokenHandlerContext,
-  ) : Bool {
-    let ?deposit = self.unresolved.take(id) else return false;
-    if (executed) {
-      settle(self, data, deposit);
-      logDrawn(deposit, ctx);
-    };
-    true;
   };
 
   /// Returns the total amount that was drawn from allowances (credited amounts plus surcharges,

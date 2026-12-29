@@ -40,15 +40,17 @@ do {
     ?5,
     ctx,
   )) == #ok(7, 42);
-  assert ledger.lastTransferFrom() == ?{
+  let ?request = ledger.lastTransferFrom() else Runtime.trap("no request");
+  assert ({ request with created_at_time = null }) == {
     spender_subaccount = ?TokenHandler.toSubaccount(user1); // the allowance is given to user1 only
     from = external;
     to = Util.main();
     amount = 9; // 7 + surcharge
     fee = ?3;
-    memo = null;
+    memo = ?("token-handler:0" : Blob);
     created_at_time = null;
   };
+  assert request.created_at_time != null;
   assert handler.userCredit(user1) == 7;
   assert handler.handlerCredit() == 2;
   assert state() == (0, 9, 0);
@@ -72,6 +74,7 @@ do {
     #BadBurn { min_burn_amount = 1 },
     #InsufficientFunds { balance = 2 },
     #InsufficientAllowance { allowance = 3 },
+    #TooOld,
     #CreatedInFuture { ledger_time = 4 },
     #Duplicate { duplicate_of = 5 },
     #TemporarilyUnavailable,
@@ -167,7 +170,7 @@ do {
     creditAmount = 10;
     surcharge = 2;
   };
-  assert handler.unresolvedAllowanceDeposits() == [(id, deposit)];
+  assert Util.unresolved(handler) == [(id, #allowanceDeposit deposit)];
 
   // the surcharge of a deposit does not change afterwards
   handler.setSurcharge(7, ctx);
@@ -177,9 +180,9 @@ do {
   })]);
 
   // executed: the user gets the credit, once
-  assert not handler.resolveAllowanceDeposit(id + 1, true, ctx);
-  assert handler.resolveAllowanceDeposit(id, true, ctx);
-  assert not handler.resolveAllowanceDeposit(id, true, ctx);
+  assert not handler.resolveTransfer(id + 1, true, ctx);
+  assert handler.resolveTransfer(id, true, ctx);
+  assert not handler.resolveTransfer(id, true, ctx);
   assert handler.userCredit(user1) == 10;
   assert handler.handlerCredit() == 2;
   assert state() == (0, 12, 0);
@@ -204,16 +207,16 @@ do {
     } catch _ true;
   };
   await* ledger.transfer_from_.wait(i, #called);
-  assert handler.unresolvedAllowanceDeposits() == [];
-  assert not handler.resolveAllowanceDeposit(1, true, ctx);
+  assert handler.unresolvedTransfers() == [];
+  assert not handler.resolveTransfer(1, true, ctx);
   ledger.transfer_from_.release(i);
   assert await f;
-  assert handler.unresolvedAllowanceDeposits() == [(1, {
+  assert Util.unresolved(handler) == [(1, #allowanceDeposit {
     deposit with creditAmount = 20;
     surcharge = 7;
   })];
-  assert handler.resolveAllowanceDeposit(1, false, ctx);
-  assert not handler.resolveAllowanceDeposit(1, true, ctx);
+  assert handler.resolveTransfer(1, false, ctx);
+  assert not handler.resolveTransfer(1, true, ctx);
   assert handler.userCredit(user1) == 10;
   assert state() == (0, 12, 0);
 
@@ -234,7 +237,7 @@ do {
     null,
     ctx,
   )) == #err(#TemporarilyUnavailable);
-  assert handler.unresolvedAllowanceDeposits() == [];
+  assert handler.unresolvedTransfers() == [];
   let events = journal.eventsSinceLastCheck();
   assert events.size() == 2; // one `#error` and one `#allowanceDrawn`
   assert journal.matchesBooks();

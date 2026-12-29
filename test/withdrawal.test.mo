@@ -8,6 +8,7 @@ import Text "mo:core/Text";
 import TokenHandler "../src";
 import ICRC1 "../src/internal/icrc1-api";
 import Util "util/common";
+import MockLedger "util/mock_ledger";
 import Sim "util/sim_ledger";
 
 /// A user.
@@ -15,14 +16,22 @@ let user1 = Principal.fromBlob("1");
 /// Destination of the withdrawals.
 let external = Util.external();
 
-/// Expected arguments of a withdrawal to `external`.
-func transferArgs(amount : Nat, fee : Nat) : ?ICRC1.TransferArgs = ?{
-  from_subaccount = null;
-  to = external;
-  amount;
-  fee = ?fee;
-  memo = null;
-  created_at_time = null;
+/// Checks the latest request: a withdrawal to `external`. `id` is the id of the transfer.
+func sent(
+  ledger : MockLedger.MockLedger,
+  id : Nat,
+  amount : Nat,
+  fee : Nat,
+) : Bool {
+  let ?request = ledger.lastTransfer() else return false;
+  request.created_at_time != null and { request with created_at_time = null } == {
+    from_subaccount = null;
+    to = external;
+    amount;
+    fee = ?fee;
+    memo = ?("token-handler:" # id.toText()).encodeUtf8();
+    created_at_time = null;
+  };
 };
 
 /// Handler where user1 has `credit` and the pool has `pool`.
@@ -72,7 +81,12 @@ do {
     ?3,
     ctx,
   )) == #ok(42, 2);
-  assert ledger.lastTransfer() == transferArgs(2, 1);
+  assert sent(
+    ledger,
+    1,
+    2,
+    1,
+  );
   assert handler.userCredit(user1) == 10;
   assert handler.handlerCredit() == 4; // surcharges of the deposit and of the withdrawal
   assert state() == (0, 14, 0);
@@ -202,7 +216,12 @@ do {
     ?1,
     ctx,
   )) == #ok(42, 3);
-  assert ledger.lastTransfer() == transferArgs(3, 1);
+  assert sent(
+    ledger,
+    1,
+    3,
+    1,
+  );
   assert handler.poolCredit() == 6;
   assert state() == (0, 8, 0);
   assert journal.hasEvents([
@@ -360,9 +379,9 @@ do {
     assert text.startsWith(#text "Withdrawal outcome unknown: ");
     assert handler.withdrawalManager.lockedFunds == amount;
     assert journal.hasEvents([#locked(amount), #error text]);
-    assert handler.unresolvedWithdrawals().size() == 1;
-    let (id, w) = handler.unresolvedWithdrawals()[0];
-    assert w == {
+    assert handler.unresolvedTransfers().size() == 1;
+    let (id, w) = Util.unresolved(handler)[0];
+    assert w == #withdrawal {
       p;
       to = external;
       creditAmount = amount;
@@ -375,15 +394,15 @@ do {
   // from credit, not executed
   let id1 = await* withdrawUnknown(?user1, 10, 8);
   assert handler.userCredit(user1) == 10;
-  assert not handler.resolveWithdrawal(id1 + 1, false, ctx);
-  assert handler.resolveWithdrawal(id1, false, ctx);
+  assert not handler.resolveTransfer(id1 + 1, false, ctx);
+  assert handler.resolveTransfer(id1, false, ctx);
   assert handler.userCredit(user1) == 20;
   assert journal.hasEvents([#locked(-10)]);
 
   // from credit, executed
   let id2 = await* withdrawUnknown(?user1, 10, 8);
-  assert not handler.resolveWithdrawal(id1, false, ctx); // was already settled
-  assert handler.resolveWithdrawal(id2, true, ctx);
+  assert not handler.resolveTransfer(id1, false, ctx); // was already settled
+  assert handler.resolveTransfer(id2, true, ctx);
   assert handler.userCredit(user1) == 10;
   assert handler.handlerCredit() == 4;
   assert journal.hasEvents([#withdraw({
@@ -396,13 +415,13 @@ do {
   // from the pool, not executed
   let id3 = await* withdrawUnknown(null, 6, 6);
   assert handler.poolCredit() == 4;
-  assert handler.resolveWithdrawal(id3, false, ctx);
+  assert handler.resolveTransfer(id3, false, ctx);
   assert handler.poolCredit() == 10;
   assert journal.hasEvents([#locked(-6)]);
 
   // from the pool, executed
   let id4 = await* withdrawUnknown(null, 6, 6);
-  assert handler.resolveWithdrawal(id4, true, ctx);
+  assert handler.resolveTransfer(id4, true, ctx);
   assert handler.poolCredit() == 4;
   assert journal.hasEvents([#withdraw({
     to = external;
@@ -413,8 +432,8 @@ do {
 
   // nothing is locked any more
   assert handler.withdrawalManager.lockedFunds == 0;
-  for (id in [id1, id2, id3, id4].values()) assert not handler.resolveWithdrawal(id, false, ctx);
-  assert handler.unresolvedWithdrawals() == [];
+  for (id in [id1, id2, id3, id4].values()) assert not handler.resolveTransfer(id, false, ctx);
+  assert handler.unresolvedTransfers() == [];
   assert state() == (0, 18, 0);
   done();
 };
@@ -445,7 +464,7 @@ do {
   /// Tries to settle all ids that were used so far. Returns the number of successes.
   func resolveAll() : Nat {
     var n = 0;
-    for (id in [0, 1, 2, 3].values()) if (handler.resolveWithdrawal(id, false, ctx)) n += 1;
+    for (id in [0, 1, 2, 3].values()) if (handler.resolveTransfer(id, false, ctx)) n += 1;
     n;
   };
 
@@ -458,13 +477,13 @@ do {
   assert handler.withdrawalManager.lockedFunds == 40;
 
   // both are in flight
-  assert handler.unresolvedWithdrawals() == [];
+  assert handler.unresolvedTransfers() == [];
   assert resolveAll() == 0;
 
   // one has an unknown outcome, the other one is still in flight and stays locked
   ledger.transfer_.release(i);
   assert (await f) == "threw";
-  assert handler.unresolvedWithdrawals().size() == 1;
+  assert handler.unresolvedTransfers().size() == 1;
   assert resolveAll() == 1;
   assert resolveAll() == 0;
   assert (handler.userCredit(user1), handler.withdrawalManager.lockedFunds) == (40, 20);

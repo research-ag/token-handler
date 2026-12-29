@@ -1,5 +1,4 @@
 import Error "mo:core/Error";
-import Map "mo:core/Map";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import { type Result } "mo:core/Types";
@@ -50,8 +49,6 @@ module {
     {
       var totalWithdrawn = 0;
       var lockedFunds = 0;
-      var nextId = 0;
-      unresolved = Map.empty<Nat, Types.Withdrawal>();
     };
   };
 
@@ -70,10 +67,11 @@ module {
   ///
   /// #err means that nothing was transferred and the credit was returned. Throws if the outcome of
   /// the transfer is unknown. In that case the credit is NOT returned, `creditAmount` stays in
-  /// `lockedFunds`, the withdrawal is added to `unresolved` and an #error event is logged. The
-  /// caller must not refund the user. See `resolve`.
+  /// `lockedFunds`, the withdrawal is stored in `transfers` and an #error event is logged. The
+  /// caller must not refund the user. See the module `Unresolved`.
   public func withdraw(
     self : WithdrawalManager,
+    transfers : Transfer.Transfers,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     creditManager : CreditManager.CreditManager,
@@ -106,8 +104,6 @@ module {
     ctx.log(logPrincipal(p), #locked(creditAmount));
     ignore ctx.assertInvariant();
 
-    let id = self.nextId;
-    self.nextId += 1;
     // creditAmount = surcharge + ledger fee + received amount, withdrawn = ledger fee + received
     // amount
     let withdrawn = creditAmount - surcharge : Nat;
@@ -117,26 +113,27 @@ module {
       creditAmount;
       withdrawn;
     };
+    let (id, transfer) = transfers.create(#withdrawal withdrawal, ledgerFee);
 
-    await* Transfer.run<ICRC1.TransferError, WithdrawResponse>(
-      func() : async* ICRC1Agent.TransferResult {
-        await* ICRC84Helper.send(
-          to,
-          withdrawn,
+    await* transfers.run<ICRC1.TransferError, WithdrawResponse>(
+      id,
+      transfer,
+      false,
+      func(tag) : async* ICRC1Agent.TransferResult {
+        await* send(
+          withdrawal,
           ledgerFee,
+          tag,
           ctx,
         );
       },
-      func(outcome) = switch outcome {
-        case (#executed) settle(self, data, withdrawal);
-        case (#failed) refund(
-          self,
-          data,
-          creditManager,
-          withdrawal,
-        );
-      },
-      func() = self.unresolved.add(id, withdrawal),
+      func(outcome) = book(
+        self,
+        data,
+        creditManager,
+        withdrawal,
+        outcome == #executed,
+      ),
       func(outcome) : async* WithdrawResponse {
         switch outcome {
           case (#unknown message) {
@@ -188,8 +185,24 @@ module {
     case null Types.noUser();
   };
 
+  /// Makes the ledger call of a withdrawal.
+  public func send(
+    w : Types.Withdrawal,
+    fee : Nat,
+    tag : Transfer.Tag,
+    ctx : Types.TokenHandlerContext,
+  ) : async* ICRC1Agent.TransferResult {
+    await* ICRC84Helper.send(
+      w.to,
+      w.withdrawn,
+      fee,
+      tag,
+      ctx,
+    );
+  };
+
   /// Logs the end of a withdrawal.
-  func log({
+  public func log({
     p;
     to;
     creditAmount;
@@ -203,43 +216,19 @@ module {
     } else #locked(-creditAmount));
   };
 
-  /// Bookkeeping for an executed withdrawal. Must not trap.
-  func settle(self : WithdrawalManager, data : Data.Data<Principal>, w : Types.Withdrawal) {
-    self.lockedFunds -= w.creditAmount;
-    self.totalWithdrawn += w.withdrawn;
-    data.changeHandlerPool(w.creditAmount : Int - w.withdrawn);
-  };
-
-  /// Undoes the reservation for a withdrawal that was not executed. Must not trap.
-  func refund(
+  /// Bookkeeping for a withdrawal with a known outcome. If it was not executed then the credit is
+  /// returned. Must not trap.
+  public func book(
     self : WithdrawalManager,
     data : Data.Data<Principal>,
     creditManager : CreditManager.CreditManager,
     w : Types.Withdrawal,
+    executed : Bool,
   ) {
     self.lockedFunds -= w.creditAmount;
-    creditManager.giveBack(data, w.p, w.creditAmount);
-  };
-
-  /// Settles a withdrawal whose outcome was unknown, after an operator looked it up on the ledger.
-  /// Returns false if `id` is not in `unresolved`, i.e. if the withdrawal is still in flight or was
-  /// already settled.
-  public func resolve(
-    self : WithdrawalManager,
-    data : Data.Data<Principal>,
-    creditManager : CreditManager.CreditManager,
-    id : Nat,
-    executed : Bool,
-    ctx : Types.TokenHandlerContext,
-  ) : Bool {
-    let ?w = self.unresolved.take(id) else return false;
-    if executed settle(self, data, w) else refund(
-      self,
-      data,
-      creditManager,
-      w,
-    );
-    log(w, executed, ctx);
-    true;
+    if (executed) {
+      self.totalWithdrawn += w.withdrawn;
+      data.changeHandlerPool(w.creditAmount : Int - w.withdrawn);
+    } else creditManager.giveBack(data, w.p, w.creditAmount);
   };
 };

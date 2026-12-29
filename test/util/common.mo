@@ -1,3 +1,4 @@
+import Array "mo:core/Array";
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
@@ -129,6 +130,13 @@ module {
       };
     };
   };
+
+  /// The transfers with an unknown outcome, without the data of the request.
+  public func unresolved(
+    handler : TokenHandler.TokenHandler
+  ) : [(Nat, TokenHandler.TransferKind)] = handler.unresolvedTransfers().map(
+    func(id, { kind }) = (id, kind)
+  );
 
   /// Lets self-calls that were started without waiting for them run to the end.
   public func settle() : async* () {

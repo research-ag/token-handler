@@ -1,8 +1,10 @@
 // Traps and rejects that need real Wasm: the interpreter stops at the first trap and never runs
 // `finally`, and it cannot produce rejects of the system.
+import Array "mo:core/Array";
 import Error "mo:core/Error";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
+import Time "mo:core/Time";
 
 import TokenHandler "../src";
 import TokenHandlerContext "../src/TokenHandlerContext";
@@ -25,6 +27,8 @@ actor Test {
     #debitUser;
     #pause;
     #unpause;
+    /// Sends the first unresolved transfer again.
+    #retry;
   };
 
   /// The user of all operations.
@@ -45,6 +49,11 @@ actor Test {
   /// Number of calls that the ledger received.
   var ledgerCalls = 0;
 
+  /// The latest transfer that this ledger has received, as text.
+  var lastRequest = "";
+  /// The management canister. A call takes at least one round, so the clock advances.
+  let ic = actor ("aaaaa-aa") : actor { raw_rand : () -> async Blob };
+
   /// Ledger function, see ICRC-1.
   public func fee() : async Nat {
     ledgerCalls += 1;
@@ -56,14 +65,16 @@ actor Test {
     100;
   };
   /// Ledger function, see ICRC-1. Succeeds unless `rejectTransfer` is set.
-  public func transfer(_ : ICRC1.TransferArgs) : async ICRC1.TransferResult {
+  public func transfer(args : ICRC1.TransferArgs) : async ICRC1.TransferResult {
     ledgerCalls += 1;
+    lastRequest := debug_show args;
     if (rejectTransfer) throw Error.reject("rejected by the ledger");
     #Ok 1;
   };
   /// Ledger function, see ICRC-2. Succeeds unless `rejectTransfer` is set.
-  public func transfer_from(_ : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
+  public func transfer_from(args : ICRC1.TransferFromArgs) : async ICRC1.TransferFromResult {
     ledgerCalls += 1;
+    lastRequest := debug_show args;
     if (rejectTransfer) throw Error.reject("rejected by the ledger");
     #Ok 1;
   };
@@ -137,6 +148,7 @@ actor Test {
       case (#debitUser) ignore handler.debitUser(user, 1, ctx);
       case (#pause) handler.pauseNotifications();
       case (#unpause) handler.unpauseNotifications();
+      case (#retry) ignore await* handler.retryTransfer(handler.unresolvedTransfers()[0].0, ctx);
     };
   };
 
@@ -194,55 +206,56 @@ actor Test {
     let credit = handler.userCredit(user);
     rejectTransfer := true;
     assert await* trapsInLog(#withdraw);
-    assert handler.unresolvedWithdrawals().size() == 1;
-    let (id, w) = handler.unresolvedWithdrawals()[0];
-    assert w == {
+    assert handler.unresolvedTransfers().size() == 1;
+    let (id, w) = unresolved()[0];
+    assert w == #withdrawal {
       p = ?user;
       to = external;
       creditAmount = 50;
       withdrawn = 50;
     };
     assert handler.userCredit(user) == (credit - 50 : Nat);
-    assert handler.resolveWithdrawal(
+    assert handler.resolveTransfer(
       id,
       false,
       ctx,
-    ) and not handler.resolveWithdrawal(id, false, ctx);
+    ) and not handler.resolveTransfer(id, false, ctx);
     assert handler.userCredit(user) == credit;
 
     // the same if the application catches the error and traps afterwards
     assert await* traps(#withdrawAndTrap);
-    assert handler.unresolvedWithdrawals() == [(id + 1, w)];
-    assert handler.resolveWithdrawal(id + 1, false, ctx);
+    assert unresolved() == [(id + 1, w)];
+    assert handler.resolveTransfer(id + 1, false, ctx);
     assert handler.userCredit(user) == credit;
 
     await run(#notify);
     assert await* trapsInLog(#trigger);
-    assert handler.unresolvedConsolidations() == [(user, 100)];
+    assert unresolved() == [(id + 2, #consolidation {
+      p = user;
+      deposit = 100;
+    })];
     assert handler.trackedDeposit(user) == null;
-    assert handler.resolveConsolidation(
-      user,
-      null,
+    assert handler.resolveTransfer(
+      id + 2,
+      false,
       ctx,
-    ) and not handler.resolveConsolidation(user, null, ctx);
+    ) and not handler.resolveTransfer(id + 2, false, ctx);
     assert handler.trackedDeposit(user) == ?100;
 
     let creditBefore = handler.userCredit(user);
     assert await* trapsInLog(#allowance);
-    assert handler.unresolvedAllowanceDeposits().size() == 1;
-    let (depositId, deposit) = handler.unresolvedAllowanceDeposits()[0];
-    assert deposit == {
+    assert unresolved() == [(id + 3, #allowanceDeposit {
       p = user;
       source = external;
       creditAmount = 7;
       surcharge = 0;
-    };
+    })];
     assert handler.userCredit(user) == creditBefore;
-    assert handler.resolveAllowanceDeposit(
-      depositId,
+    assert handler.resolveTransfer(
+      id + 3,
       true,
       ctx,
-    ) and not handler.resolveAllowanceDeposit(depositId, true, ctx);
+    ) and not handler.resolveTransfer(id + 3, true, ctx);
     assert handler.userCredit(user) == creditBefore + 7;
 
     // transfers with a known outcome are not stored
@@ -250,10 +263,80 @@ actor Test {
     assert await* trapsInLog(#allowance);
     assert await* trapsInLog(#withdraw);
     assert await* trapsInLog(#trigger);
-    assert handler.unresolvedWithdrawals() == []
-      and handler.unresolvedConsolidations() == []
-      and handler.unresolvedAllowanceDeposits() == [];
+    assert handler.unresolvedTransfers() == [];
     assert handler.assertInvariant(ctx);
+  };
+
+  /// A retry whose call does not reach the ledger proves nothing about the first call: the transfer
+  /// stays unresolved and nothing is refunded. A trap after a successful retry does not undo the
+  /// bookkeeping.
+  func testRetries() : async* () {
+    handler.allowRetries(true);
+    await run(#notify);
+    let #ok _ = await* handler.depositFromAllowance(
+      user,
+      external,
+      100,
+      null,
+      ctx,
+    ) else Runtime.trap("deposit");
+    let credit = handler.userCredit(user);
+    let withdrawn = handler.withdrawalManager.totalWithdrawn;
+    for (op in ([#withdraw, #trigger, #allowance] : [Operation]).values()) {
+      rejectTransfer := true;
+      ignore await* traps(op);
+      let list = handler.unresolvedTransfers();
+      assert list.size() == 1;
+      let (id, _) = list[0];
+      let before = (handler.state(), handler.userCredit(user));
+
+      let request = lastRequest;
+      let start = Time.now();
+
+      let ledgerCallsBefore = ledgerCalls;
+      for (ledger in ["rrkah-fqaaa-aaaaa-aaaaq-cai", "aaaaa-aa"].values()) {
+        let #err(#StillUnknown _) = await* handler.retryTransfer(
+          id,
+          ctxWithLedger(ledger),
+        ) else Runtime.trap("not called");
+        assert handler.unresolvedTransfers() == list;
+      };
+      await runWithFullQueue(#retry);
+      assert handler.unresolvedTransfers() == list;
+      assert ledgerCalls == ledgerCallsBefore;
+
+      // The clock has advanced, but the request must be the same. The tests with a simulated ledger
+      // cannot check this, because their clock stands still.
+      while (Time.now() == start) ignore await ic.raw_rand();
+
+      // rejected again, and the event is lost
+      assert await* trapsInLog(#retry);
+      assert ledgerCalls == ledgerCallsBefore + 1 and lastRequest == request;
+      assert handler.unresolvedTransfers() == list;
+      assert (handler.state(), handler.userCredit(user)) == before;
+
+      rejectTransfer := false;
+      assert await* trapsInLog(#retry);
+      assert ledgerCalls == ledgerCallsBefore + 2 and lastRequest == request;
+      assert handler.unresolvedTransfers() == [];
+      assert handler.assertInvariant(ctx);
+    };
+    // each of them was booked once
+    assert handler.withdrawalManager.totalWithdrawn == withdrawn + 50;
+    assert handler.userCredit(user) + 50 == credit + 7;
+    assert handler.trackedDeposit(user) == ?0;
+    assert handler.state().withdrawalManager.lockedFunds == 0;
+
+    // a retry transfers tokens, hence a frozen handler refuses it. It can still be settled by hand.
+    rejectTransfer := true;
+    assert await* traps(#withdraw);
+    let list = handler.unresolvedTransfers();
+    rejectTransfer := false;
+    handler.isFrozen_ := true;
+    assert await* traps(#retry);
+    assert handler.unresolvedTransfers() == list;
+    assert handler.resolveTransfer(list[0].0, false, ctx);
+    assert handler.unfreeze(ctx);
   };
 
   /// The call did not reach the ledger: nothing was moved, everything is as before.
@@ -330,15 +413,18 @@ actor Test {
     ) await runWithFullQueue(op);
     assert (handler.state(), handler.userCredit(user), handler.poolCredit(), ledgerCalls) == before;
     assert handler.creditUser(user, 10, ctx);
-    assert handler.unresolvedWithdrawals() == []
-      and handler.unresolvedConsolidations() == []
-      and handler.unresolvedAllowanceDeposits() == [];
+    assert handler.unresolvedTransfers() == [];
     await run(#trigger);
     assert handler.trackedDeposit(user) == ?0;
   };
 
+  /// The transfers with an unknown outcome, without the data of the request.
+  func unresolved() : [(Nat, TokenHandler.TransferKind)] = handler.unresolvedTransfers().map(
+    func(id, { kind }) = (id, kind)
+  );
+
   /// Runs one operation while no more messages can be sent. Traps if a transfer does not return
-  /// #CallIcrc1LedgerError.
+  /// the error for a ledger that could not be called.
   public func runWithFullQueue(op : Operation) : async () {
     var sent = 0;
     try {
@@ -370,6 +456,9 @@ actor Test {
         ctx,
       )) == #err(#CallIcrc1LedgerError);
       case (#trigger) await* handler.trigger(1, ctx);
+      case (#retry) assert (
+        await* handler.retryTransfer(handler.unresolvedTransfers()[0].0, ctx)
+      ) == #err(#StillUnknown "the ledger could not be called");
       case _ Runtime.trap("not a transfer");
     };
   };
@@ -415,5 +504,6 @@ actor Test {
     await* testFullQueue();
     await* testFrozen();
     await* testUnknownOutcomes();
+    await* testRetries();
   };
 };

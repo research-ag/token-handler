@@ -1,6 +1,7 @@
-// Transfers of deposits to the main account: trigger, triggerOnNotifications, resolveConsolidation.
+// Transfers of deposits to the main account: trigger, triggerOnNotifications, resolveTransfer.
 import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
+import Runtime "mo:core/Runtime";
 
 import TokenHandler "../src";
 import Util "util/common";
@@ -218,18 +219,17 @@ do {
     surcharge = 1;
   });
 
-  // nothing to resolve: unknown user, user without a consolidation underway
-  assert not handler.resolveConsolidation(user1, null, ctx);
+  // nothing to resolve: no transfer yet, or the user is locked by a notification
+  assert not handler.resolveTransfer(0, false, ctx);
   ignore ledger.balance_.stage_unlocked(?20);
   assert (await* handler.notify(user1, ctx)) == ?(20, 14);
-  assert not handler.resolveConsolidation(user1, null, ctx);
-  assert not handler.resolveConsolidation(user1, ?5, ctx);
-  // locked by a notification, not by a consolidation
   let i = ledger.balance_.stage(?20);
   let f = async { await* handler.notify(user1, ctx) };
   await* ledger.balance_.wait(i, #called);
-  assert not handler.resolveConsolidation(user1, null, ctx);
-  assert not handler.resolveConsolidation(user1, ?5, ctx);
+  assert handler.trackedDeposit(user1) == null;
+  assert not handler.resolveTransfer(0, false, ctx);
+  assert not handler.resolveTransfer(0, true, ctx);
+  assert handler.unresolvedTransfers() == [];
   ledger.balance_.release(i);
   assert (await f) == ?(0, 0);
   assert journal.hasEvents([#newDeposit({
@@ -240,21 +240,25 @@ do {
   })]);
 
   /// Makes a consolidation with an unknown outcome and checks that the user stays locked.
-  /// `index` is the number of the ledger transfer in this test.
-  func triggerUnknown(index : Nat) : async* () {
+  /// `id` is the id of the transfer, and also the number of the ledger transfer in this test.
+  func triggerUnknown(id : Nat) : async* () {
     ignore ledger.transfer_.stage_unlocked(null);
     await* handler.trigger(1, ctx);
     assert handler.trackedDeposit(user1) == null;
     assert state() == (20, 0, 1);
     assert handler.state().balance.underway == 20;
-    assert handler.unresolvedConsolidations() == [(user1, 20)];
+    assert Util.unresolved(handler) == [(id, #consolidation {
+      p = user1;
+      deposit = 20;
+    })];
     assert journal.hasEvents([
       #error("Consolidation outcome unknown: " # debug_show {
+        id;
         p = user1;
         deposit = 20;
         fee = 5;
         message = "Response rejected. Method name: unknown outcome transfer. Index: "
-        # index.toText()
+        # id.toText()
         # ".";
       }),
     ]);
@@ -264,16 +268,16 @@ do {
   await* triggerUnknown(0);
   assert (await* handler.notify(user1, ctx)) == null; // locked
   await* handler.trigger(1, ctx); // not picked again
-  assert handler.resolveConsolidation(user1, null, ctx);
+  assert handler.resolveTransfer(0, false, ctx);
   assert handler.trackedDeposit(user1) == ?20;
   assert handler.state().balance.underway == 0;
   assert state() == (20, 0, 1);
 
   // executed
   await* triggerUnknown(1);
-  assert not handler.resolveConsolidation(user1, ?21, ctx); // fee > deposit
-  assert not handler.resolveConsolidation(user2, ?5, ctx);
-  assert handler.resolveConsolidation(user1, ?5, ctx);
+  assert not handler.resolveTransfer(0, true, ctx); // was already settled
+  assert not handler.resolveTransfer(2, true, ctx);
+  assert handler.resolveTransfer(1, true, ctx);
   assert handler.trackedDeposit(user1) == ?0;
   assert state() == (0, 15, 0);
   assert handler.userCredit(user1) == 14;
@@ -283,8 +287,8 @@ do {
     deducted = 20;
     fee = 5;
   })]);
-  assert not handler.resolveConsolidation(user1, ?5, ctx);
-  assert handler.unresolvedConsolidations() == [];
+  assert not handler.resolveTransfer(1, true, ctx);
+  assert handler.unresolvedTransfers() == [];
 
   // a consolidation that is in flight cannot be settled
   ignore ledger.balance_.stage_unlocked(?20);
@@ -292,14 +296,14 @@ do {
   let j = ledger.transfer_.stage(?#Ok 1);
   let g = async { await* handler.trigger(1, ctx) };
   await* ledger.transfer_.wait(j, #called);
-  assert handler.unresolvedConsolidations() == [];
-  assert not handler.resolveConsolidation(user1, null, ctx);
-  assert not handler.resolveConsolidation(user1, ?5, ctx);
+  assert handler.unresolvedTransfers() == [];
+  assert not handler.resolveTransfer(2, false, ctx);
+  assert not handler.resolveTransfer(2, true, ctx);
   assert handler.trackedDeposit(user1) == null;
   ledger.transfer_.release(j);
   await g;
   assert handler.trackedDeposit(user1) == ?0;
-  assert not handler.resolveConsolidation(user1, null, ctx);
+  assert not handler.resolveTransfer(2, false, ctx);
   assert journal.hasEvents([
     #newDeposit({
       creditInc = 14;
@@ -335,12 +339,13 @@ do {
   ignore ledger.transfer_.stage_unlocked(?#Err(#BadFee { expected_fee = 7 }));
   ignore ledger.transfer_.stage_unlocked(?#Ok 1);
   await* handler.trigger(2, ctx);
-  assert ledger.lastTransfer() == ?{
+  let ?request = ledger.lastTransfer() else Runtime.trap("no request");
+  assert ({ request with created_at_time = null }) == {
     from_subaccount = ?TokenHandler.toSubaccount(user1);
     to = Util.main();
     amount = 13;
     fee = ?7;
-    memo = null;
+    memo = ?("token-handler:1" : Blob);
     created_at_time = null;
   };
   assert state() == (0, 13, 0);
@@ -535,6 +540,7 @@ do {
         fee = 5;
       }),
       #error("Consolidation outcome unknown: " # debug_show {
+        id = 4;
         p = user3;
         deposit = 8;
         fee = 5;
