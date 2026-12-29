@@ -53,9 +53,10 @@ module {
   /// the subaccount `toSubaccount(p)`. `creditAmount` is the credit that `p` receives. `source`
   /// pays this amount plus the fee.
   ///
-  /// #err means that nothing was drawn. Throws if the outcome is unknown. In that case nothing is
-  /// credited, the deposit is stored in `transfers` and an #error event is logged. See the module
-  /// `Unresolved`.
+  /// #err means that nothing was drawn. #TemporarilyUnavailable can come from the ledger, or it
+  /// means that transfers are paused, see `Transfer.isPaused`. Throws if the outcome is unknown. In
+  /// that case nothing is credited, the deposit is stored in `transfers` and an #error event is
+  /// logged. See the module `Unresolved`.
   public func depositFromAllowance(
     self : AllowanceManager,
     transfers : Transfer.Transfers,
@@ -85,6 +86,8 @@ module {
       case null {};
       case (?f) if (f != fee) return #err(#BadFee { expected_fee = fee });
     };
+
+    if (not transfers.mayStart()) return #err(#TemporarilyUnavailable);
 
     let ledgerFee = icrc84.fee();
     ignore ctx.assertInvariant();
@@ -149,6 +152,7 @@ module {
           case (#refused error) #err(error);
         };
       },
+      ctx,
     );
   };
 

@@ -357,6 +357,7 @@ do {
   /// Makes a withdrawal with an unknown outcome and checks that it throws. `p` is null for the
   /// pool. Returns the id of the withdrawal.
   func withdrawUnknown(p : ?Principal, amount : Nat, withdrawn : Nat) : async* Nat {
+    handler.resumeTransfers(); // this test makes more unknown transfers than the handler allows
     ignore ledger.transfer_.stage_unlocked(null);
     let text = try {
       ignore switch p {

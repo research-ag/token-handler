@@ -37,6 +37,43 @@ module {
     var nextId = 0;
     unresolved = Map.empty<Nat, Types.Transfer>();
     var retriesAllowed = false;
+    var unknownInRow = 0;
+    var nextTest = 0;
+  };
+
+  /// New transfers are paused after this number of unknown outcomes in a row. A lower number would
+  /// react to a single short failure, a higher one lets more transfers get stuck.
+  let maxUnknownInRow = 3;
+
+  /// Nanoseconds until the first test transfer when transfers are paused: 5 minutes.
+  let testInterval = 300_000_000_000;
+
+  /// The time between two test transfers doubles with each failed test, up to `testInterval` times
+  /// 2 to the power of this number: 5 hours and 20 minutes. Each failed test leaves a transfer to
+  /// settle, so a ledger that stays broken must not be tested too often.
+  let maxDoublings = 6;
+
+  /// The time until the next test. The first `maxUnknownInRow` failures started the pause, all
+  /// further ones are failed tests.
+  func timeToTest(self : Transfers) : Nat = testInterval * 2 ** Nat.min(
+    self.unknownInRow - maxUnknownInRow,
+    maxDoublings,
+  );
+
+  /// Returns true if new transfers are paused because the ledger has failed repeatedly. Each
+  /// failure leaves a transfer that an administrator may have to settle, and can lock a user. The
+  /// pause keeps their number small. It ends when the ledger executes a transfer.
+  public func isPaused(self : Transfers) : Bool = self.unknownInRow >= maxUnknownInRow;
+
+  /// Returns true if a new transfer can be started: transfers are not paused, or it is time for a
+  /// test. Must be checked in the same message that calls `run`.
+  public func mayStart(
+    self : Transfers
+  ) : Bool = not self.isPaused() or Time.now() >= self.nextTest;
+
+  /// Ends the pause.
+  public func resume(self : Transfers) {
+    self.unknownInRow := 0;
   };
 
   /// Assigns an id to a new transfer and sets its time.
@@ -108,6 +145,14 @@ module {
   /// `repeated` is true if the same request was sent before and its outcome is unknown. Then only
   /// #executed is a known outcome. If this call has moved nothing then the earlier one still can
   /// have, so the transfer is stored again.
+  ///
+  /// A new transfer also decides about the pause, see `isPaused`:
+  /// - executed: the ledger works, the pause ends
+  /// - unknown: it is counted, and the time until the next test starts again. During a pause only
+  ///   tests are counted, and not the transfers that were in flight when the pause began.
+  /// - certainly not executed: this says nothing about the next transfer. If it was a test then
+  ///   another one is allowed at once, it left nothing behind.
+  /// A repeated transfer is not counted, it was already unknown before.
   public func run<E, T>(
     self : Transfers,
     id : Nat,
@@ -119,7 +164,12 @@ module {
       #failed;
     } -> (),
     finish : Outcome<E> -> async* T,
+    ctx : Types.TokenHandlerContext,
   ) : async* T {
+    // only one test at a time
+    let isTest = not repeated and self.isPaused();
+    if (isTest) self.nextTest := Time.now() + timeToTest(self);
+    var pauseStarted = false;
     // unknown until a message that has booked the outcome is committed
     var outcome : Outcome<E> = #unknown "";
     var booked = false;
@@ -128,11 +178,17 @@ module {
         case (#executed _) {
           book(#executed);
           booked := true;
+          if (not repeated) self.resume();
         };
-        case (#unknown _) {};
+        case (#unknown _) if (not repeated and (isTest or not self.isPaused())) {
+          self.unknownInRow += 1;
+          if (self.isPaused()) self.nextTest := Time.now() + timeToTest(self);
+          pauseStarted := self.unknownInRow == maxUnknownInRow;
+        };
         case _ if (not repeated) {
           book(#failed);
           booked := true;
+          if (isTest) self.nextTest := Time.now();
         };
       };
       outcome := o;
@@ -142,6 +198,13 @@ module {
       // The effects of the self-call are committed when it returns, traps in later code cannot undo
       // them.
       try { await async { set(await* call(tag(id, transfer))) } } catch (e) { set(classify(e)) };
+      if (pauseStarted) ctx.log(
+        Types.noUser(),
+        #error(
+          "Transfers are paused: " # maxUnknownInRow.toText()
+          # " transfers have an unknown outcome and none was executed in between"
+        ),
+      );
       await* finish(outcome);
     } finally if (not booked) self.unresolved.add(id, transfer);
   };

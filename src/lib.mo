@@ -376,8 +376,8 @@ module {
   /// Transfers tokens from an allowance to the service and credits `p` with `amount`. `source` pays
   /// `amount` plus the fee. The spender of the allowance is the account with the principal of the
   /// service and the subaccount `toSubaccount(p)`. Returns the credit and the transaction index.
-  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not
-  /// be refunded.
+  /// #err means that no tokens were moved, see also `transfersPaused`. Throws if the outcome is
+  /// unknown, then the user must not be refunded.
   public func depositFromAllowance(
     self : TokenHandler,
     p : Principal,
@@ -403,7 +403,8 @@ module {
   };
 
   /// Makes up to `n` attempts to transfer a deposit to the main account, the largest deposits
-  /// first. Stops at the first failed ledger call. Does nothing if the handler is frozen. Does not
+  /// first. Stops at the first failed ledger call. Does nothing if the handler is frozen or if
+  /// transfers are paused. Freezes the handler if tokens are missing in a deposit account. Does not
   /// return the results, see the `#consolidated` and `#error` events.
   public func trigger(self : TokenHandler, n : Nat, ctx : Types.TokenHandlerContext) : async* () {
     if (self.isFrozen_) return;
@@ -412,6 +413,7 @@ module {
       self.ledger,
       self.data,
       self.feeManager,
+      func(err) { freezeTokenHandler(self, err, ctx) },
       n,
       ctx,
     );
@@ -421,8 +423,8 @@ module {
   /// Initiates a withdrawal by transferring tokens to another account.
   /// Returns the transaction index and the amount that `to` received.
   /// The pool is reduced by `amount`. `to` receives `amount` minus the ledger fee.
-  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not
-  /// be refunded.
+  /// #err means that no tokens were moved, see also `transfersPaused`. Throws if the outcome is
+  /// unknown, then the user must not be refunded.
   public func withdrawFromPool(
     self : TokenHandler,
     to : ICRC1.Account,
@@ -443,8 +445,8 @@ module {
   /// Initiates a withdrawal by transferring tokens to another account.
   /// Returns the transaction index and the amount that `to` received.
   /// The credit of `p` is reduced by `creditAmount`. `to` receives `creditAmount` minus the fee.
-  /// #err means that no tokens were moved. Throws if the outcome is unknown, then the user must not
-  /// be refunded.
+  /// #err means that no tokens were moved, see also `transfersPaused`. Throws if the outcome is
+  /// unknown, then the user must not be refunded.
   public func withdrawFromCredit(
     self : TokenHandler,
     p : Principal,
@@ -521,6 +523,25 @@ module {
     ignore ctx.assertInvariant();
     ret;
   };
+
+  /// Returns `true` if new transfers are paused. This happens when three transfers have an unknown
+  /// outcome and none was executed in between, because then the ledger probably fails for each
+  /// transfer. An #error event is logged when the pause begins.
+  ///
+  /// During the pause withdrawals and allowance deposits return #TemporarilyUnavailable, and
+  /// `trigger` does nothing. Nothing is sent and credits do not change. After 5 minutes one
+  /// transfer is let through as a test. If its outcome is unknown too then the time until the next
+  /// test doubles, up to 5 hours and 20 minutes. The pause ends when the ledger has executed a
+  /// transfer.
+  ///
+  /// Transfers that are already in flight when the pause begins are not stopped. `notify`,
+  /// `resolveTransfer` and `retryTransfer` work as usual.
+  public func transfersPaused(self : TokenHandler) : Bool = self.transfers.isPaused();
+
+  /// Ends the pause at once, for example after the ledger was repaired. If transfers still fail
+  /// then a new pause begins after the third one. The application must restrict this function to
+  /// its administrators.
+  public func resumeTransfers(self : TokenHandler) = self.transfers.resume();
 
   /// Allows or forbids `retryTransfer`. It is forbidden in a new handler.
   ///

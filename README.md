@@ -166,11 +166,25 @@ Each settled transfer is logged with a `#transferSettled` event. It tells whethe
 
 Transfers that are still in flight are not in the list, and settled transfers are removed. The functions refuse both, so the canister does not have to be stopped and nothing can be settled twice.
 
+### Pause after repeated failures
+
+If a ledger fails for each transfer then every attempt leaves one more transfer to settle. Therefore TokenHandler pauses new transfers when three transfers have an unknown outcome and none was executed in between. It logs an `#error` event.
+
+During the pause `withdrawFromCredit`, `withdrawFromPool` and `depositFromAllowance` return `#TemporarilyUnavailable`, and `trigger` does nothing. Nothing is sent, and credits do not change. Deposits by direct transfer are still detected and credited.
+
+After 5 minutes one transfer is let through as a test. If its outcome is unknown too then the waiting time doubles, up to 5 hours and 20 minutes. The pause ends:
+
+- when the ledger has executed a transfer, for example the test
+- when `retryTransfer` returns `#executedNow`
+- when an administrator calls `resumeTransfers`
+
+`transfersPaused` tells whether transfers are paused. Transfers that are already in flight when the pause begins are not stopped, so more than three can have an unknown outcome.
+
 ### Frozen handler
 
-The handler freezes itself if its books do not match or if a deposit account has lost tokens. Then `notify` returns `null`, `trigger` does nothing, and functions that transfer tokens or change credit trap. It stays frozen across upgrades. Investigate the reason, then call `unfreeze`.
+The handler freezes itself if its books do not match or if a deposit account has lost tokens. It notices lost tokens when it reads the balance, or when the ledger refuses a consolidation with `#InsufficientFunds`. Then `notify` returns `null`, `trigger` does nothing, and functions that transfer tokens or change credit trap. It stays frozen across upgrades. Investigate the reason, then call `unfreeze`. If tokens are missing in a deposit account then it freezes again until the missing amount is sent to that account. The `#error` event contains the user and both amounts.
 
-Only administrators may be able to call `unfreeze`, `allowRetries`, `retryTransfer` and `resolveTransfer`.
+Only administrators may be able to call `unfreeze`, `resumeTransfers`, `allowRetries`, `retryTransfer` and `resolveTransfer`.
 
 ### Fees
 
@@ -423,20 +437,20 @@ Apps import only the modules in `src/`:
 
 The modules in `src/internal/` are not part of the public interface and can change in any version:
 
-| Module            | Description                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------- |
-| types             | State and event types                                                                   |
-| DepositManager    | Notifications and consolidation                                                         |
-| AllowanceManager  | Deposits via an allowance                                                               |
-| WithdrawalManager | Withdrawals                                                                             |
-| CreditManager     | Pool and credit changes                                                                 |
-| FeeManager        | Surcharge and the ledger fees reserved for queued deposits                              |
-| Data              | Registry with credit, deposit and lock of each user                                     |
-| icrc84-helper     | Tracks the ledger fee, amounts include the fee, deposit accounts are given by principal |
-| Transfer          | Runs one transfer so that its bookkeeping cannot get lost, classifies failed calls      |
-| Unresolved        | Settles transfers with an unknown outcome                                               |
-| icrc1-agent       | Ledger calls that never throw                                                           |
-| icrc1-api         | Types of an ICRC-1 and ICRC-2 ledger                                                    |
+| Module            | Description                                                                                          |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| types             | State and event types                                                                                |
+| DepositManager    | Notifications and consolidation                                                                      |
+| AllowanceManager  | Deposits via an allowance                                                                            |
+| WithdrawalManager | Withdrawals                                                                                          |
+| CreditManager     | Pool and credit changes                                                                              |
+| FeeManager        | Surcharge and the ledger fees reserved for queued deposits                                           |
+| Data              | Registry with credit, deposit and lock of each user                                                  |
+| icrc84-helper     | Tracks the ledger fee, amounts include the fee, deposit accounts are given by principal              |
+| Transfer          | Runs one transfer so that its bookkeeping cannot get lost, classifies failed calls, pauses transfers |
+| Unresolved        | Settles transfers with an unknown outcome                                                            |
+| icrc1-agent       | Ledger calls that never throw                                                                        |
+| icrc1-api         | Types of an ICRC-1 and ICRC-2 ledger                                                                 |
 
 Main dependencies (`types` and `icrc1-api` are used by most modules and left out):
 

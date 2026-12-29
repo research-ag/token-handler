@@ -40,7 +40,8 @@ module {
     api : ICRC1.API;
     /// The same as in the handler.
     ownPrincipal : Principal;
-    /// Checks the books, and freezes the handler if they are wrong. Returns false in that case.
+    /// Checks the books, and freezes the handler if they are wrong. Returns false if the handler is
+    /// frozen, for this or for another reason.
     assertInvariant : () -> Bool;
     /// Corrects the reserved fees after a change of the ledger fee.
     onFeeChanged : (oldFee : Nat, newFee : Nat) -> ();
@@ -64,6 +65,12 @@ module {
     unresolved : Map.Map<Nat, Transfer>;
     /// True if the ledger detects duplicates, see `allowRetries`.
     var retriesAllowed : Bool;
+    /// Number of new transfers in a row whose outcome is unknown. Transfers that were certainly not
+    /// executed do not count and do not end the row. New transfers are paused if it is too large,
+    /// see `Transfer`.
+    var unknownInRow : Nat;
+    /// While transfers are paused: the time from which one test transfer is allowed.
+    var nextTest : Int;
   };
 
   /// A transfer. It contains everything that the request to the ledger is made of, so that exactly
@@ -272,7 +279,7 @@ module {
   or FeeManagerLogEvent
   or UnresolvedLogEvent
   or {
-    /// The handler was frozen, or the outcome of a transfer is unknown.
+    /// The handler was frozen, the outcome of a transfer is unknown, or new transfers are paused.
     #error : Text;
   };
 };

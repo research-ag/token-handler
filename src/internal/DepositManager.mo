@@ -134,6 +134,7 @@ module {
         icrc84,
         data,
         feeManager,
+        freeze,
         1,
         ctx,
       ) catch (_) {};
@@ -316,30 +317,38 @@ module {
         };
         outcome;
       },
+      ctx,
     );
   };
 
   /// Makes up to `n` consolidation attempts, the largest deposits first. They run one after the
-  /// other. Stops if a ledger call fails or if the books do not match any more. A deposit that the
-  /// ledger refuses to transfer is not tried again in the same run, it must not block the others.
+  /// other. Stops if a ledger call fails, if transfers are paused or if the handler is frozen. A
+  /// deposit that the ledger refuses to transfer is not tried again in the same run, it must not
+  /// block the others.
+  ///
+  /// Freezes the handler if the ledger reports that a deposit account has less tokens than the
+  /// tracked deposit. Only a consolidation takes tokens out of a deposit account, and the user is
+  /// locked during it, so the tokens are missing for another reason. `freeze` freezes the handler.
   public func trigger(
     self : DepositManager,
     transfers : Transfer.Transfers,
     icrc84 : ICRC84Helper.Ledger,
     data : Data.Data<Principal>,
     feeManager : FeeManager.FeeManager,
+    freeze : (text : Text) -> (),
     n : Nat,
     ctx : Types.TokenHandlerContext,
   ) : async* () {
     let refused = Set.empty<Principal>();
     for (_ in Nat.range(0, n)) {
-      if (
-        not ctx.assertInvariant()
-      ) return; // checked in each round, the previous transfer has changed the books
+      // checked in each round: the previous transfer has changed the books, and the handler can
+      // have been frozen or paused in the meantime
+      if (not ctx.assertInvariant() or not transfers.mayStart()) return;
       let ?entry = data.getMaxEligibleDepositExcept(
         icrc84.fee(),
         func(p) = refused.contains(p),
       ) else return;
+      let deposit = entry.deposit();
 
       let result = await* consolidate(
         self,
@@ -354,7 +363,22 @@ module {
       switch (result) {
         case (#executed _ or #refused(#BadFee _)) {};
         case (#notCalled or #unknown _) return;
-        case (#refused _) refused.add(entry.key());
+        case (#refused error) {
+          switch error {
+            // The balance is compared because a ledger can return this error also if its fee has
+            // risen and the balance is only too small for the new fee.
+            case (#InsufficientFunds { balance }) if (balance < deposit) {
+              freeze("Tokens are missing in a deposit account: " # debug_show {
+                p = entry.key();
+                deposit;
+                balance;
+              });
+              return;
+            };
+            case _ {};
+          };
+          refused.add(entry.key());
+        };
       };
     };
   };

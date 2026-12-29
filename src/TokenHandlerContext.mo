@@ -15,7 +15,7 @@ module {
     let ctx = {
       ownPrincipal = handler.ownPrincipal;
       api = ledgerApi;
-      assertInvariant = func() : Bool = handler.assertInvariant(ctx);
+      assertInvariant = func() : Bool = handler.assertInvariant(ctx) and not handler.isFrozen();
       onFeeChanged = func(oldFee : Nat, newFee : Nat) = handler.onFeeChanged(
         oldFee : Nat,
         newFee : Nat,

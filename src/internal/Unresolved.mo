@@ -172,7 +172,11 @@ module {
           case _ outcome;
         };
       },
-      func(outcome) = book(self, transfer, outcome == #executed),
+      func(outcome) {
+        book(self, transfer, outcome == #executed);
+        // A duplicate does not show that the ledger can execute transfers again.
+        if (outcome == #executed and not duplicate) self.transfers.resume();
+      },
       func(outcome) : async* RetryResponse {
         let text = switch outcome {
           case (#executed txid) {
@@ -198,6 +202,7 @@ module {
         );
         #err(#StillUnknown text);
       },
+      ctx,
     );
   };
 };
